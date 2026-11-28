@@ -10,6 +10,7 @@ from urllib.parse import urlparse
 from aiogram.types import ChatPermissions
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, StreamingResponse
+import httpx
 from pydantic import BaseModel, Field
 
 from app.api.auth import (
@@ -1025,6 +1026,42 @@ async def api_set_ollama_tunnel(
         raise HTTPException(status_code=400, detail="base_url 必须是合法的 http(s) 地址")
     await set_global_setting("ollama_base_url", base_url)
     return {"status": "ok", "base_url": base_url}
+
+
+# ==================== v4.9 Ollama 隧道状态（只读探测） ====================
+
+OLLAMA_STATUS_TIMEOUT_SECONDS = 10.0
+
+
+async def _probe_ollama_tags(base_url: str) -> Optional[int]:
+    """探测 {base_url}/api/tags，返回 HTTP 状态码；任何异常/超时返回 None。
+    抽成独立函数只为让测试能 mock 探测层，端点本身不感知网络细节。"""
+    try:
+        async with httpx.AsyncClient(timeout=OLLAMA_STATUS_TIMEOUT_SECONDS) as client:
+            resp = await client.get(f"{base_url.rstrip('/')}/api/tags")
+            return resp.status_code
+    except Exception as exc:
+        logger.warning("探测 Ollama 状态失败 (%s): %s", base_url, exc)
+        return None
+
+
+@api_router.get("/api/ollama-status")
+async def api_get_ollama_status(auth: dict = Depends(_dual_auth)) -> dict:
+    """只读（v4.9）：机器人自己在 Render 网络里探测全局 Ollama 隧道地址
+    是否可达。全局地址未设置时 url/ok/status 均为 null，不做探测；不写库。
+    ok 只在探测到 HTTP 200 时为 true；探测异常/超时时 status 为 null 且
+    ok 为 false。checked_at 为 UTC ISO 时间。"""
+    checked_at = datetime.now(timezone.utc).isoformat()
+    base_url = (await get_global_setting("ollama_base_url") or "").strip()
+    if not base_url:
+        return {"url": None, "ok": None, "status": None, "checked_at": checked_at}
+    status = await _probe_ollama_tags(base_url)
+    return {
+        "url": base_url,
+        "ok": status == 200,
+        "status": status,
+        "checked_at": checked_at,
+    }
 
 
 class LlmAllowlistPayload(BaseModel):
