@@ -51,7 +51,122 @@ def _default_bot_menu() -> dict:
         "id": 1,
         "enabled": 1,
         "buttons": json.loads(json.dumps(DEFAULT_BOT_MENU_BUTTONS)),
+        "menu_button_text": "启动",
+        "menu_button_type": "commands",
     }
+
+
+# v4.7：左下角菜单按钮类型值域（webapp=打开面板 / commands=命令列表 / default=默认）
+MENU_BUTTON_TYPES = ("webapp", "commands", "default")
+DEFAULT_MENU_BUTTON_TEXT = "启动"
+DEFAULT_MENU_BUTTON_TYPE = "commands"
+
+# v4.7：pao 旧菜单里「/start」回复祝福语按钮的逐字形状；启动迁移只认这个形状。
+LEGACY_START_BUTTON_MENU = [
+    [{"text": "/start", "action": "reply_text", "payload": "祝大佬今日 吉星高照！"}],
+    [{"text": "➕ Bot 进入群组", "action": "add_to_group", "payload": ""}],
+]
+
+
+async def migrate_legacy_start_button() -> bool:
+    """启动时一次性迁移 pao 旧菜单里的「/start」按钮（v4.7）。
+
+    仅当库里 buttons 与 LEGACY_START_BUTTON_MENU 逐字相等时，把第一行改成
+    [{text:"启动", action:"start", payload:""}]，第二行不动；不相等时什么
+    都不做。幂等：迁移后形状已变，再跑也不会重复改。
+    """
+    try:
+        async with get_db() as db:
+            row = await db.fetchrow(
+                "SELECT buttons_json FROM bot_menu_settings WHERE id = ?", (1,)
+            )
+            if not row:
+                return False
+            try:
+                buttons = json.loads(row.get("buttons_json") or "[]")
+            except Exception:
+                return False
+            if buttons != LEGACY_START_BUTTON_MENU:
+                return False
+            migrated = [
+                [{"text": "启动", "action": "start", "payload": ""}],
+                LEGACY_START_BUTTON_MENU[1],
+            ]
+            await db.execute(
+                "UPDATE bot_menu_settings SET buttons_json = ? WHERE id = ?",
+                (json.dumps(migrated, ensure_ascii=False), 1),
+            )
+    except Exception as exc:
+        logger.warning("迁移旧「/start」菜单按钮失败: %s", exc)
+        return False
+    logger.info("旧「/start」菜单按钮已迁移为「启动」/start 动作")
+    return True
+
+
+def build_chat_menu_button(menu_button_text: str, menu_button_type: str):
+    """按库里配置构造左下角 MenuButton（v4.7，不发请求，纯构造）。
+
+    webapp：WEBAPP_BASE_URL 不是 https 时回退 default 并记日志；
+    commands：MenuButtonCommands（客户端不显示自定义文字，点开是命令列表）；
+    default：MenuButtonDefault。
+    """
+    from aiogram.types import (
+        MenuButtonCommands,
+        MenuButtonDefault,
+        MenuButtonWebApp,
+        WebAppInfo,
+    )
+
+    if menu_button_type == "webapp":
+        if settings.WEBAPP_BASE_URL.startswith("https://"):
+            return MenuButtonWebApp(
+                text=menu_button_text or DEFAULT_MENU_BUTTON_TEXT,
+                web_app=WebAppInfo(url=settings.WEBAPP_BASE_URL),
+            )
+        logger.warning(
+            "WEBAPP_BASE_URL 不是 https，左下角菜单按钮回退为 default: %s",
+            settings.WEBAPP_BASE_URL,
+        )
+        return MenuButtonDefault()
+    if menu_button_type == "commands":
+        return MenuButtonCommands()
+    return MenuButtonDefault()
+
+
+async def apply_chat_menu_button(
+    bot: Bot, menu_button_text: str = DEFAULT_MENU_BUTTON_TEXT,
+    menu_button_type: str = DEFAULT_MENU_BUTTON_TYPE,
+) -> None:
+    """按给定配置调一次 set_chat_menu_button；失败只记日志，不抛异常。"""
+    try:
+        await bot.set_chat_menu_button(
+            menu_button=build_chat_menu_button(menu_button_text, menu_button_type)
+        )
+    except Exception as exc:
+        logger.warning("设置左下角菜单按钮失败: %s", exc)
+
+
+async def apply_bot_menu_button_from_db(bot: Bot) -> None:
+    """启动时读库里配置，调一次 set_chat_menu_button（v4.7）。"""
+    menu = await get_bot_menu_settings()
+    await apply_chat_menu_button(
+        bot,
+        menu.get("menu_button_text") or DEFAULT_MENU_BUTTON_TEXT,
+        menu.get("menu_button_type") or DEFAULT_MENU_BUTTON_TYPE,
+    )
+
+
+async def register_bot_commands(bot: Bot) -> None:
+    """注册 /start 与 /menu 命令列表（v4.7）；失败只记日志，不阻断启动。"""
+    from aiogram.types import BotCommand
+
+    try:
+        await bot.set_my_commands([
+            BotCommand(command="start", description="打开欢迎语与面板菜单"),
+            BotCommand(command="menu", description="显示底部菜单"),
+        ])
+    except Exception as exc:
+        logger.warning("注册 Bot 命令列表失败: %s", exc)
 
 
 async def get_bot_welcome_settings() -> dict:
@@ -89,6 +204,8 @@ async def get_bot_menu_settings() -> dict:
                 "id": row["id"],
                 "enabled": int(row.get("enabled") or 0),
                 "buttons": buttons if isinstance(buttons, list) else [],
+                "menu_button_text": row.get("menu_button_text") or "启动",
+                "menu_button_type": row.get("menu_button_type") or "commands",
             }
     except Exception as exc:
         logger.warning("读取机器人底部菜单配置失败，用默认: %s", exc)
@@ -172,13 +289,19 @@ async def _send_private_welcome(message: types.Message) -> None:
             await message.answer(MENU_HINT_TEXT, reply_markup=menu_kb)
 
 
+async def send_private_welcome(message: types.Message) -> None:
+    """私聊 /start 流程（欢迎语 + 底部菜单）：命令 handler 与菜单 start
+    动作共用，同一份逻辑，不复制。"""
+    await _send_private_welcome(message)
+
+
 @router.message(Command("start", "settings", "panel"))
 async def cmd_open_panel(message: types.Message) -> None:
     """
     唤起 Telegram Mini App 可视化群管后台或 안내消息
     """
     if message.chat.type == "private":
-        await _send_private_welcome(message)
+        await send_private_welcome(message)
     else:
         me = await message.bot.get_me()
         kb = InlineKeyboardMarkup(

@@ -7,13 +7,17 @@ import uvicorn
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
-from aiogram.types import MenuButtonWebApp, WebAppInfo
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routes import api_router
 from app.bot.handlers import setup_bot_routers
 from app.bot.handlers.captcha import recover_pending_verifications
+from app.bot.handlers.moderation import (
+    apply_bot_menu_button_from_db,
+    migrate_legacy_start_button,
+    register_bot_commands,
+)
 from app.bot.handlers.ai_news import ai_news_loop
 from app.bot.handlers.group_features import scheduled_sender_loop
 from app.bot.middlewares.group_tracker import GroupTrackerMiddleware
@@ -48,6 +52,8 @@ def create_bot_and_dispatcher() -> tuple[Optional[Bot], Dispatcher]:
 @contextlib.asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db()
+    # v4.7：启动时一次性迁移 pao 旧菜单里的「/start」按钮（形状不符则不动）
+    await migrate_legacy_start_button()
     bot, dp = create_bot_and_dispatcher()
     app.state.bot = bot
     app.state.dp = dp
@@ -58,13 +64,9 @@ async def lifespan(app: FastAPI):
     if bot is not None:
         try:
             await recover_pending_verifications(bot)
-            if settings.WEBAPP_BASE_URL.startswith("https://"):
-                await bot.set_chat_menu_button(
-                    menu_button=MenuButtonWebApp(
-                        text="🎛️ 群管面板",
-                        web_app=WebAppInfo(url=settings.WEBAPP_BASE_URL),
-                    )
-                )
+            # v4.7：左下角菜单按钮按库里配置设置 + 注册 /start 与 /menu 命令列表
+            await apply_bot_menu_button_from_db(bot)
+            await register_bot_commands(bot)
         except Exception as exc:
             logger.warning("初始化 Bot 菜单或恢复待验证任务异常: %s", exc)
 

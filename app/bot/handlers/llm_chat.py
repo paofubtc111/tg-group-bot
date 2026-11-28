@@ -24,6 +24,7 @@ from app.bot.handlers.moderation import (
     PANEL_OPEN_BUTTON_TEXT,
     get_bot_menu_settings,
     inspect_and_moderate_message,
+    send_private_welcome,
 )
 from app.bot.handlers.points import award_message_points, handle_points_commands
 from app.config import settings
@@ -143,8 +144,11 @@ async def check_bot_menu_reply(message: types.Message, bot: Bot) -> bool:
     web_app 内联按钮的消息并结束；命中 add_to_group -> 回一条带内联 URL
     按钮的消息（https://t.me/{bot用户名}?startgroup，点开 Telegram 选群器
     把 bot 拉进群；reply keyboard 本身打不开选群器，所以要这两步）。
+    命中 start -> 与收到 /start 命令完全相同的流程（欢迎语 + 内联按钮，
+    再发一条带 reply keyboard 的消息），复用 send_private_welcome。
     未命中 / 菜单停用 / 命令文本 -> False，
     不拦截后续流程（运势、关键词等在前步骤不受影响）。
+    命令文本（以 / 开头）永远绕开菜单匹配，正常走命令处理。
     """
     if message.chat.type != "private" or not message.text:
         return False
@@ -163,7 +167,9 @@ async def check_bot_menu_reply(message: types.Message, bot: Bot) -> bool:
             if (b.get("text") or "") != text:
                 continue
             action = b.get("action") or "reply_text"
-            if action == "open_panel":
+            if action == "start":
+                await send_private_welcome(message)
+            elif action == "open_panel":
                 kb = InlineKeyboardMarkup(
                     inline_keyboard=[
                         [

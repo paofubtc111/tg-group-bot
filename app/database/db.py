@@ -557,6 +557,8 @@ _NEW_COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("ai_news_settings", "breaking_events", "TEXT DEFAULT ''"),
     ("ai_news_settings", "max_breaking_per_day", "INTEGER DEFAULT 50"),
     ("message_templates", "owner_user_id", "BIGINT DEFAULT NULL"),
+    ("bot_menu_settings", "menu_button_text", "TEXT DEFAULT '启动'"),
+    ("bot_menu_settings", "menu_button_type", "TEXT DEFAULT 'commands'"),
 )
 
 
@@ -614,11 +616,13 @@ async def _ensure_default_bot_settings() -> None:
         )
         if not existing:
             await db.execute(
-                "INSERT INTO bot_menu_settings (id, enabled, buttons_json) VALUES (?, ?, ?)",
+                "INSERT INTO bot_menu_settings (id, enabled, buttons_json, menu_button_text, menu_button_type) VALUES (?, ?, ?, ?, ?)",
                 (
                     1,
                     1,
                     json.dumps(DEFAULT_BOT_MENU_BUTTONS, ensure_ascii=False),
+                    "启动",
+                    "commands",
                 ),
             )
 

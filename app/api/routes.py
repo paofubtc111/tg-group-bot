@@ -74,7 +74,7 @@ class BotWelcomePayload(BaseModel):
 class BotMenuButtonItem(BaseModel):
     text: str
     action: str = Field(
-        default="reply_text", pattern="^(open_panel|reply_text|add_to_group)$"
+        default="reply_text", pattern="^(open_panel|reply_text|add_to_group|start)$"
     )
     payload: str = ""
 
@@ -82,6 +82,10 @@ class BotMenuButtonItem(BaseModel):
 class BotMenuPayload(BaseModel):
     enabled: bool = True
     buttons: List[List[BotMenuButtonItem]] = Field(default_factory=list)
+    # v4.7：左下角菜单按钮可配（text 仅 webapp/default 类型下显示；
+    # commands 类型下客户端显示命令列表，不显示自定义文字）
+    menu_button_text: str = "启动"
+    menu_button_type: str = Field(default="commands", pattern="^(webapp|commands|default)$")
 
 
 class TemplatePayload(BaseModel):
@@ -897,6 +901,8 @@ def _default_bot_menu() -> dict:
         "id": 1,
         "enabled": 1,
         "buttons": json.loads(json.dumps(DEFAULT_BOT_MENU_BUTTONS)),
+        "menu_button_text": "启动",
+        "menu_button_type": "commands",
     }
 
 
@@ -921,6 +927,8 @@ def _row_to_bot_menu(row: dict) -> dict:
         "id": row["id"],
         "enabled": int(row.get("enabled") or 0),
         "buttons": buttons,
+        "menu_button_text": row.get("menu_button_text") or "启动",
+        "menu_button_type": row.get("menu_button_type") or "commands",
     }
 
 
@@ -1038,35 +1046,53 @@ async def api_get_bot_menu(auth: dict = Depends(_dual_auth)) -> dict:
 
 @api_router.post("/api/bot-menu")
 async def api_save_bot_menu(
-    payload: BotMenuPayload, auth: dict = Depends(_dual_auth)
+    payload: BotMenuPayload, request: Request, auth: dict = Depends(_dual_auth)
 ) -> dict:
     operator = _require_bot_settings_editor(auth)
     buttons_json = json.dumps(
         [[b.model_dump() for b in row] for row in payload.buttons],
         ensure_ascii=False,
     )
+    menu_button_text = (payload.menu_button_text or "").strip() or "启动"
     async with get_db() as db:
         existing = await db.fetchrow(
             "SELECT id FROM bot_menu_settings WHERE id = ?", (1,)
         )
         if existing:
             await db.execute(
-                "UPDATE bot_menu_settings SET enabled = ?, buttons_json = ? WHERE id = ?",
-                (int(payload.enabled), buttons_json, 1),
+                "UPDATE bot_menu_settings SET enabled = ?, buttons_json = ?, "
+                "menu_button_text = ?, menu_button_type = ? WHERE id = ?",
+                (int(payload.enabled), buttons_json, menu_button_text,
+                 payload.menu_button_type, 1),
             )
         else:
             await db.execute(
-                "INSERT INTO bot_menu_settings (id, enabled, buttons_json) VALUES (?, ?, ?)",
-                (1, int(payload.enabled), buttons_json),
+                "INSERT INTO bot_menu_settings (id, enabled, buttons_json, "
+                "menu_button_text, menu_button_type) VALUES (?, ?, ?, ?, ?)",
+                (1, int(payload.enabled), buttons_json, menu_button_text,
+                 payload.menu_button_type),
             )
         row = await db.fetchrow(
             "SELECT * FROM bot_menu_settings WHERE id = ?", (1,)
         )
     logger.info(
-        "机器人底部菜单已更新: operator_id=%s enabled=%s",
+        "机器人底部菜单已更新: operator_id=%s enabled=%s menu_button_type=%s",
         operator,
         payload.enabled,
+        payload.menu_button_type,
     )
+    # v4.7：保存后立即按新配置重调一次 set_chat_menu_button，不等重启；
+    # bot 未在线（预览模式）时记日志跳过，绝不 500。
+    bot = getattr(request.app.state, "bot", None)
+    if bot is not None:
+        try:
+            from app.bot.handlers.moderation import apply_chat_menu_button
+
+            await apply_chat_menu_button(
+                bot, menu_button_text, payload.menu_button_type
+            )
+        except Exception as exc:
+            logger.warning("保存后重调左下角菜单按钮失败: %s", exc)
     return {"bot_menu": _row_to_bot_menu(row)}
 
 

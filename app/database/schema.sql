@@ -595,11 +595,14 @@ CREATE TABLE IF NOT EXISTS bot_welcome_settings (
     buttons_json TEXT NOT NULL DEFAULT '[]'
 );
 
--- 48. 机器人私聊底部菜单设置表（单行 id=1；v4.1：reply keyboard 菜单可配）
+-- 48. 机器人私聊底部菜单设置表（单行 id=1；v4.1：reply keyboard 菜单可配；
+--     v4.7：左下角菜单按钮可配 menu_button_text/menu_button_type）
 CREATE TABLE IF NOT EXISTS bot_menu_settings (
     id INTEGER PRIMARY KEY,
     enabled INTEGER NOT NULL DEFAULT 1,
-    buttons_json TEXT NOT NULL DEFAULT '[]'
+    buttons_json TEXT NOT NULL DEFAULT '[]',
+    menu_button_text TEXT NOT NULL DEFAULT '启动',
+    menu_button_type TEXT NOT NULL DEFAULT 'commands'
 );
 
 -- 49. 面板全局文字目录（v4.4：面板运行时读库，改字不用重新部署）
