@@ -119,6 +119,8 @@ class ModerationConfigPayload(BaseModel):
     max_warn_count: int = Field(default=3, ge=1, le=20)
     warn_action: str = Field(default="kick", pattern="^(kick|ban|mute|mute_permanent)$")
     moderate_admins: bool = False
+    # v4.6: 自动删除 @群外用户的消息（默认关；只删消息，不计警告）
+    delete_external_mentions: bool = False
     rules: Optional[List[SensitiveRuleItem]] = None
     batch_keywords: Optional[List[str]] = None
 
@@ -1211,7 +1213,7 @@ async def api_save_moderation(
             UPDATE group_moderation_settings
             SET block_tg_links = ?, block_all_urls = ?, block_forwards = ?,
                 send_warning_msg = ?, warning_ttl = ?, max_warn_count = ?, warn_action = ?,
-                moderate_admins = ?
+                moderate_admins = ?, delete_external_mentions = ?
             WHERE group_id = ?
             """,
             (
@@ -1223,6 +1225,7 @@ async def api_save_moderation(
                 payload.max_warn_count,
                 payload.warn_action,
                 int(payload.moderate_admins),
+                int(payload.delete_external_mentions),
                 group_id,
             ),
         )
@@ -1771,7 +1774,7 @@ async def api_export_group_config(
             (group_id,),
         )
         moderation = await db.fetchrow(
-            "SELECT block_tg_links, block_all_urls, block_forwards, send_warning_msg, warning_ttl, max_warn_count, warn_action, moderate_admins FROM group_moderation_settings WHERE group_id = ?",
+            "SELECT block_tg_links, block_all_urls, block_forwards, send_warning_msg, warning_ttl, max_warn_count, warn_action, moderate_admins, delete_external_mentions FROM group_moderation_settings WHERE group_id = ?",
             (group_id,),
         )
         rules = await db.fetch(

@@ -550,6 +550,7 @@ _NEW_COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("group_settings", "store_chat_data", "INTEGER DEFAULT 0"),
     ("lockdown_keywords", "allow_admin_trigger", "INTEGER DEFAULT 0"),
     ("group_moderation_settings", "moderate_admins", "INTEGER DEFAULT 0"),
+    ("group_moderation_settings", "delete_external_mentions", "INTEGER DEFAULT 0"),
     ("ai_news_items", "summary", "TEXT DEFAULT ''"),
     ("ai_news_settings", "breaking_high_signal", "TEXT DEFAULT ''"),
     ("ai_news_settings", "breaking_models", "TEXT DEFAULT ''"),

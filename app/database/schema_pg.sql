@@ -98,6 +98,7 @@ CREATE TABLE IF NOT EXISTS group_moderation_settings (
     max_warn_count INTEGER DEFAULT 3,        -- 累计违规封禁阈值
     warn_action TEXT DEFAULT 'kick',         -- 达到阈值处罚: 'kick', 'ban', 'mute', 'mute_permanent'
     moderate_admins INTEGER DEFAULT 0,       -- 连管理员也拦截 (测试用, 默认关: 管理员豁免)
+    delete_external_mentions INTEGER DEFAULT 0, -- v4.6: 自动删除 @群外用户的消息 (默认关)
     FOREIGN KEY(group_id) REFERENCES group_settings(group_id) ON DELETE CASCADE
 );
 

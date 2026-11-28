@@ -6,6 +6,7 @@ import re
 from typing import Optional
 
 from aiogram import Bot, F, Router, types
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command
 from aiogram.types import (
     ChatPermissions,
@@ -248,6 +249,78 @@ async def is_user_admin(bot: Bot, chat_id: int, user_id: int) -> bool:
         return False
 
 
+def _entity_text(text: str, entity) -> str:
+    """按 Telegram UTF-16 码元 offset/length 从文本里截取 entity 对应片段。"""
+    try:
+        raw = text.encode("utf-16-le")
+        start = entity.offset * 2
+        end = (entity.offset + entity.length) * 2
+        return raw[start:end].decode("utf-16-le")
+    except Exception:
+        return text[entity.offset:entity.offset + entity.length]
+
+
+# v4.6：@群外用户自动删除（内容规则，不计警告、不发告警）
+async def _find_external_mentions(
+    message: types.Message, bot: Bot, chat_id: int
+) -> list:
+    """
+    扫描消息正文 + caption 里的 @ 实体，返回被 @ 的群外用户标识列表。
+    空列表 = 没有 @ 群外用户。
+
+    text_mention（自带 user 对象）：按 get_chat_member 的实际身份判定，
+    member/administrator/creator/restricted 为群内；left/kicked 为群外；
+    只有明确“用户不存在”（TelegramBadRequest 且含 not found）才按群外，
+    其他异常（网络错误、超时等无法确认时）一律按群内保留，绝不误删。
+    mention（纯 @username 文本）：Telegram 无法按用户名反查用户，只能查
+    bot 本地 group_members 里该群已记录的用户名（不区分大小写）；在名单里
+    为群内，不在名单里按群外。
+    """
+    parts = []
+    if message.text:
+        parts.append((message.text, message.entities or []))
+    if message.caption:
+        parts.append((message.caption, message.caption_entities or []))
+    if not parts:
+        return []
+
+    local_usernames = None
+    external: list = []
+    for src_text, entities in parts:
+        for ent in entities:
+            if ent.type == "text_mention" and ent.user is not None:
+                uid = ent.user.id
+                label = f"@{ent.user.username or uid} (id {uid})"
+                try:
+                    member = await bot.get_chat_member(chat_id, uid)
+                except TelegramBadRequest as exc:
+                    if "not found" in str(exc).lower():
+                        external.append(label)
+                    continue
+                except Exception:
+                    continue
+                if member.status in ("left", "kicked"):
+                    external.append(label)
+            elif ent.type == "mention":
+                username = _entity_text(src_text, ent).lstrip("@")
+                if not username:
+                    continue
+                if local_usernames is None:
+                    async with get_db() as db:
+                        rows = await db.fetch(
+                            "SELECT username FROM group_members WHERE group_id = ?",
+                            (chat_id,),
+                        )
+                    local_usernames = {
+                        (r["username"] or "").lower()
+                        for r in rows
+                        if r.get("username")
+                    }
+                if username.lower() not in local_usernames:
+                    external.append(f"@{username}")
+    return external
+
+
 async def inspect_and_moderate_message(message: types.Message, bot: Bot) -> bool:
     """
     检查群消息是否触发紧急锁群、外链/转发拦截或敏感词规则。
@@ -295,6 +368,24 @@ async def inspect_and_moderate_message(message: types.Message, bot: Bot) -> bool
         except Exception:
             pass
         return True
+
+    # 2b. @群外用户自动删除（v4.6；内容规则，只删消息，不计警告、不发告警）
+    if _sec and _sec.get("delete_external_mentions"):
+        external_mentions = await _find_external_mentions(message, bot, chat_id)
+        if external_mentions:
+            try:
+                await bot.delete_message(chat_id, message.message_id)
+            except Exception as exc:
+                logger.warning("删除 @群外用户消息失败: %s", exc)
+            await record_audit_log(
+                chat_id,
+                0,
+                "AutoModerator",
+                "external_mention_deleted",
+                f"自动删除 @群外用户消息（用户 {message.from_user.full_name} "
+                f"({message.from_user.id}) @了 {', '.join(external_mentions)}）",
+            )
+            return True
 
     has_violation = False
     violation_reason = "违规内容"

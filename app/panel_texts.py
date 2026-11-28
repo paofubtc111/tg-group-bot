@@ -191,6 +191,8 @@ DEFAULT_PANEL_TEXTS: dict[str, dict[str, str]] = {
     'ui.moderation.opt03': {"text": "永久禁言 (Mute 永久)", "group_label": "安全防护"},
     'ui.moderation.h301': {"text": "🚫 敏感词与正则拦截规则库", "group_label": "安全防护"},
     'ui.moderation.text13': {"text": "支持包含匹配、精确匹配与正则表达式，命中后秒删原消息并按阶梯处罚", "group_label": "安全防护"},
+    'ui.moderation.text14': {"text": "自动删除 @群外用户的消息", "group_label": "安全防护"},
+    'ui.moderation.text15': {"text": "⚠️ @用户名按 bot 已记录的群成员名单判断，没在群里说过话的成员可能被误删；@ 到的人带用户资料时按实际群成员身份判断", "group_label": "安全防护"},
     'ui.moderation.btn02': {"text": "+ 批量导入敏感词", "group_label": "安全防护"},
     'ui.moderation.label01': {"text": "批量输入敏感词（每行一个或使用逗号分隔，默认采用包含匹配+撤回消息）：", "group_label": "安全防护"},
     'ui.moderation.ph01': {"text": "例如：\n加薇\n免费领币\nUSDT跑分", "group_label": "安全防护"},
