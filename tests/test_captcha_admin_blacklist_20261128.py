@@ -540,7 +540,9 @@ def test_panel_blacklist():
     ok &= check(
         "HUB 模块有验证黑名单且在入群管理分类",
         "id: 'blacklist'" in html_text
-        and "title: '验证黑名单'" in html_text
+        # v4.4：模块标题改走文字目录（titleKey -> 种子文案），不再写死 title
+        and "titleKey: 'mod.blacklist.title'" in html_text
+        and '"mod.blacklist.title": "验证黑名单"' in html_text
         and "category: '入群管理'" in html_text,
     )
     ok &= check("allViews 含 blacklist", "'blacklist'" in html_text)
@@ -556,7 +558,9 @@ def test_panel_blacklist():
     )
     ok &= check(
         "面板黑名单行有解除禁言按钮",
-        "🔓 解除禁言" in html_text,
+        # v4.4：按钮文字改走文字目录 tx('common.unmute')，种子文案仍是“解除禁言”
+        "🔓 ${tx('common.unmute')}" in html_text
+        and '"common.unmute": "解除禁言"' in html_text,
     )
     ok &= check(
         "mock 有黑名单数据与解除处理",

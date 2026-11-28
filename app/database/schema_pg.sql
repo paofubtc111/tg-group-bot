@@ -602,3 +602,11 @@ CREATE TABLE IF NOT EXISTS bot_menu_settings (
     enabled INTEGER NOT NULL DEFAULT 1,
     buttons_json TEXT NOT NULL DEFAULT '[]'
 );
+
+-- 49. 面板全局文字目录（v4.4：面板运行时读库，改字不用重新部署）
+CREATE TABLE IF NOT EXISTS panel_texts (
+    key TEXT PRIMARY KEY,
+    text TEXT NOT NULL,
+    group_label TEXT NOT NULL DEFAULT '',
+    updated_at TIMESTAMPTZ DEFAULT now()
+);

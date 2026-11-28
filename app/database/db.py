@@ -622,6 +622,22 @@ async def _ensure_default_bot_settings() -> None:
             )
 
 
+async def ensure_default_panel_texts() -> None:
+    """确保面板全局文字目录按 DEFAULT_PANEL_TEXTS 播种 (SQLite / PG 共用)。
+    只补缺失的 key，不覆盖库里已改过的文字；新 key 随版本自动补齐。"""
+    from app.panel_texts import DEFAULT_PANEL_TEXTS
+
+    async with get_db() as db:
+        existing_rows = await db.fetch("SELECT key FROM panel_texts")
+        existing = {row["key"] for row in existing_rows}
+        for key, item in DEFAULT_PANEL_TEXTS.items():
+            if key not in existing:
+                await db.execute(
+                    "INSERT INTO panel_texts (key, text, group_label) VALUES (?, ?, ?)",
+                    (key, item["text"], item["group_label"]),
+                )
+
+
 async def _ensure_default_template() -> None:
     """确保系统默认全局欢迎模板存在 (SQLite / PG 共用)。"""
     async with get_db() as db:
@@ -663,6 +679,7 @@ async def init_db() -> None:
             await _migrate_pg_columns(conn)
         await _ensure_default_template()
         await _ensure_default_bot_settings()
+        await ensure_default_panel_texts()
         return
 
     Path(settings.DATABASE_PATH).parent.mkdir(parents=True, exist_ok=True)
@@ -677,6 +694,7 @@ async def init_db() -> None:
 
     await _ensure_default_template()
     await _ensure_default_bot_settings()
+    await ensure_default_panel_texts()
 
 
 async def ensure_group_initialized(

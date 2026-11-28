@@ -15,6 +15,7 @@ from app.api.auth import (
     check_user_is_group_admin,
     get_current_user,
     require_group_admin,
+    verify_init_data,
 )
 from app.bot.handlers.captcha import UNRESTRICTED_PERMISSIONS
 from app.config import settings
@@ -22,10 +23,12 @@ from app.database.db import (
     DEFAULT_BOT_MENU_BUTTONS,
     DEFAULT_BOT_WELCOME_BUTTONS,
     DEFAULT_BOT_WELCOME_TEXT,
+    ensure_default_panel_texts,
     ensure_group_initialized,
     get_db,
     record_audit_log,
 )
+from app.panel_texts import DEFAULT_PANEL_TEXTS, panel_text_placeholders
 
 logger = logging.getLogger(__name__)
 api_router = APIRouter()
@@ -1023,6 +1026,129 @@ async def api_save_bot_menu(
         "机器人底部菜单已更新: operator_id=%s enabled=%s", uid, payload.enabled
     )
     return {"bot_menu": _row_to_bot_menu(row)}
+
+
+# ==================== 4b. 面板全局文字目录（v4.4） ====================
+
+
+class PanelTextItem(BaseModel):
+    key: str
+    text: str
+
+
+class PanelTextsPayload(BaseModel):
+    items: List[PanelTextItem]
+
+
+async def _panel_texts_auth(request: Request) -> dict:
+    """面板文字目录鉴权：X-Admin-Token（ADMIN_SYNC_TOKEN）或 Telegram WebApp 签名，
+    任一通过即可读；写权限由调用方再按 operator 校验。
+    未通过时 401；语义与 get_current_user 一致（含 DEV_MODE 回退）。"""
+    token = settings.ADMIN_SYNC_TOKEN
+    if token:
+        got = request.headers.get("X-Admin-Token", "")
+        if got and got == token:
+            return {"user": None, "via_admin_token": True}
+    init_data = request.headers.get("X-Telegram-Init-Data", "")
+    if init_data:
+        user = verify_init_data(init_data, settings.BOT_TOKEN)
+        if user and "id" in user:
+            return {"user": user, "via_admin_token": False}
+    if settings.DEV_MODE:
+        return {
+            "user": {
+                "id": settings.DEV_ADMIN_ID,
+                "first_name": "DevAdmin",
+                "username": "dev_admin",
+            },
+            "via_admin_token": False,
+        }
+    raise HTTPException(
+        status_code=401,
+        detail="Telegram WebApp 签名校验失败或缺少 X-Telegram-Init-Data 请求头",
+    )
+
+
+@api_router.get("/api/panel-texts")
+async def api_get_panel_texts(
+    request: Request, auth: dict = Depends(_panel_texts_auth)
+) -> dict:
+    """返回面板全局文字目录全量条目（key、text、group_label）。
+    表空时先用 DEFAULT_PANEL_TEXTS 播种再返回。"""
+    async with get_db() as db:
+        count_row = await db.fetchrow("SELECT COUNT(*) AS cnt FROM panel_texts")
+    if not count_row or int(count_row["cnt"]) == 0:
+        await ensure_default_panel_texts()
+    async with get_db() as db:
+        rows = await db.fetch(
+            "SELECT key, text, group_label FROM panel_texts "
+            "ORDER BY group_label, key"
+        )
+    return {
+        "items": [
+            {
+                "key": row["key"],
+                "text": row["text"],
+                "group_label": row.get("group_label") or "",
+            }
+            for row in rows
+        ]
+    }
+
+
+@api_router.post("/api/panel-texts")
+async def api_save_panel_texts(
+    payload: PanelTextsPayload,
+    request: Request,
+    auth: dict = Depends(_panel_texts_auth),
+) -> dict:
+    """逐条 upsert 面板文字。写权限：X-Admin-Token 通过，或面板用户是
+    8449446199 / 5853665560；其他人 403。逐条校验：key 必须在
+    DEFAULT_PANEL_TEXTS 里、text 非空、种子里的 {xxx} 占位符必须齐全。
+    没有 owning group，不记 admin_audit_logs，只记一条 logger。"""
+    if auth["via_admin_token"]:
+        operator = "admin_token"
+    else:
+        uid = int(auth["user"]["id"])
+        if uid not in BOT_WELCOME_MENU_EDITORS:
+            raise HTTPException(
+                status_code=403,
+                detail="无权修改面板文字：仅限指定管理员",
+            )
+        operator = str(uid)
+    # 先全量校验，再写库：任一条不合法都不落库
+    for item in payload.items:
+        default = DEFAULT_PANEL_TEXTS.get(item.key)
+        if default is None:
+            raise HTTPException(
+                status_code=400, detail=f"未知文字 key：{item.key}"
+            )
+        if not isinstance(item.text, str) or not item.text.strip():
+            raise HTTPException(
+                status_code=400, detail=f"文字不能为空：{item.key}"
+            )
+        missing = panel_text_placeholders(
+            default["text"]
+        ) - panel_text_placeholders(item.text)
+        if missing:
+            raise HTTPException(
+                status_code=400,
+                detail=f"文字缺少占位符 {sorted(missing)}：{item.key}",
+            )
+    updated = 0
+    async with get_db() as db:
+        for item in payload.items:
+            default = DEFAULT_PANEL_TEXTS[item.key]
+            await db.execute(
+                "INSERT INTO panel_texts (key, text, group_label) VALUES (?, ?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET text = excluded.text, "
+                "group_label = excluded.group_label, "
+                "updated_at = CURRENT_TIMESTAMP",
+                (item.key, item.text, default["group_label"]),
+            )
+            updated += 1
+    logger.info("面板文字已更新: operator=%s updated=%d", operator, updated)
+    return {"status": "ok", "updated": updated}
 
 
 # ==================== 5. 内容安全审计与敏感词 ====================
