@@ -28,7 +28,8 @@ from app.bot.handlers.moderation import (
 )
 from app.bot.handlers.points import award_message_points, handle_points_commands
 from app.config import settings
-from app.database.db import get_db
+from app.database.db import get_db, get_group_llm, is_group_llm_allowed
+from app.bot.handlers.fortune import check_daily_fortune
 
 logger = logging.getLogger(__name__)
 router = Router(name="llm_chat_router")
@@ -240,6 +241,17 @@ async def query_ollama_chat(
             return None
 
 
+async def _is_llm_chat_allowed(chat_id: int, llm_cfg: dict | None, is_group: bool) -> bool:
+    """聊天 LLM 白名单门（v4.8）：只管群聊。群聊须同时满足 enabled=1 且
+    在本地模型白名单里才回；不在白名单的群即使 enabled=1 也不回；
+    私聊不受白名单限制。"""
+    if not is_group:
+        return True
+    if not llm_cfg or not llm_cfg.get("enabled"):
+        return False
+    return await is_group_llm_allowed(chat_id)
+
+
 @router.message(F.text | F.caption | F.forward_origin)
 async def group_message_pipeline(message: types.Message, bot: Bot) -> None:
     """
@@ -354,6 +366,10 @@ async def group_message_pipeline(message: types.Message, bot: Bot) -> None:
             "context_limit": 6,
         }
 
+    # v4.8 白名单门：不在白名单的群即使 enabled=1 也不回（不调模型，静默无回复）。
+    if not await _is_llm_chat_allowed(chat_id, llm_cfg, is_group):
+        return
+
     bot_user = await bot.get_me()
     triggered, prompt_text = _check_llm_trigger(message, bot_user, llm_cfg or {})
     if not triggered or not prompt_text:
@@ -364,7 +380,9 @@ async def group_message_pipeline(message: types.Message, bot: Bot) -> None:
     except Exception:
         pass
 
-    base_url = (llm_cfg.get("base_url") if llm_cfg else None) or settings.OLLAMA_BASE_URL
+    # 地址走回退链（本群单独地址 → 白名单群走全局隧道地址 → 默认值，v4.8）；
+    # 模型仍取本群自己的配置。
+    base_url, _ = await get_group_llm(chat_id)
     model_name = (llm_cfg.get("model_name") if llm_cfg else None) or "qwen2.5:7b"
     system_prompt = (
         llm_cfg.get("system_prompt")

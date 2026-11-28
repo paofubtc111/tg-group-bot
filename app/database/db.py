@@ -559,16 +559,41 @@ _NEW_COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("message_templates", "owner_user_id", "BIGINT DEFAULT NULL"),
     ("bot_menu_settings", "menu_button_text", "TEXT DEFAULT '启动'"),
     ("bot_menu_settings", "menu_button_type", "TEXT DEFAULT 'commands'"),
+    ("group_settings", "invite_link", "TEXT DEFAULT ''"),
+)
+
+# 新表（schema.sql / schema_pg.sql 已同步；迁移给旧库补建，幂等；
+# init_db 每次都会 executescript 全量建表，这里是双保险）
+_NEW_TABLES: tuple[str, ...] = (
+    """CREATE TABLE IF NOT EXISTS global_settings (
+        key TEXT PRIMARY KEY,
+        value TEXT DEFAULT '',
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )""",
+    """CREATE TABLE IF NOT EXISTS llm_allowed_groups (
+        group_id BIGINT PRIMARY KEY,
+        added_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )""",
 )
 
 
 async def _migrate_sqlite_columns(conn: aiosqlite.Connection) -> None:
-    """SQLite: 先查 PRAGMA table_info 再 ADD COLUMN (不支持 IF NOT EXISTS)。"""
+    """SQLite: 先查 PRAGMA table_info 再 ADD COLUMN (不支持 IF NOT EXISTS)。
+    表不存在时跳过（旧库人工建的最小结构可能缺表；生产上 init_db 先跑
+    全量 schema，表都在）。"""
     for table, column, ddl in _NEW_COLUMNS:
+        cur = await conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+            (table,),
+        )
+        if await cur.fetchone() is None:
+            continue
         cur = await conn.execute(f"PRAGMA table_info({table})")
         existing = {row[1] for row in await cur.fetchall()}
         if column not in existing:
             await conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+    for ddl in _NEW_TABLES:
+        await conn.execute(ddl)
     await conn.commit()
 
 
@@ -576,6 +601,8 @@ async def _migrate_pg_columns(conn: "asyncpg.Connection") -> None:
     """PostgreSQL: ADD COLUMN IF NOT EXISTS。"""
     for table, column, ddl in _NEW_COLUMNS:
         await conn.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} {ddl}")
+    for ddl in _NEW_TABLES:
+        await conn.execute(ddl)
 
 
 # v4.1 机器人私聊欢迎语 / 底部菜单默认内容（与 moderation.py 旧写死文案一致）
@@ -684,6 +711,7 @@ async def init_db() -> None:
             await _migrate_pg_columns(conn)
         await _ensure_default_template()
         await _ensure_default_bot_settings()
+        await _ensure_llm_allowlist_seed()
         await ensure_default_panel_texts()
         return
 
@@ -699,6 +727,7 @@ async def init_db() -> None:
 
     await _ensure_default_template()
     await _ensure_default_bot_settings()
+    await _ensure_llm_allowlist_seed()
     await ensure_default_panel_texts()
 
 
@@ -786,6 +815,148 @@ async def ensure_group_initialized(
             "INSERT OR IGNORE INTO group_misc_settings (group_id) VALUES (?)",
             (group_id,),
         )
+
+
+# ======================================================================
+# 全局配置 + 本地模型白名单 + Ollama 地址解析（v4.8）
+# ======================================================================
+
+# 全局 Ollama 隧道地址在 global_settings 里的 key。
+GLOBAL_OLLAMA_BASE_URL_KEY = "ollama_base_url"
+
+# 本地模型白名单初始种子（pao 2026-11-29 02:13 定）：只有这三个群能用
+# 本地聊天模型。种子只在表为空时写一次；表非空时绝不覆盖 pao 后来的增删。
+# 群 ID 具名常量：拥抱A i / FoxAI / Ant.AI。
+LLM_ALLOWLIST_SEED_GROUPS: tuple[int, ...] = (
+    -1004496842671,  # 拥抱A i
+    -1003110171844,  # FoxAI
+    -1006044345690,  # Ant.AI
+)
+
+
+async def get_global_setting(key: str) -> str | None:
+    """读 global_settings 的值；无行返回 None。"""
+    async with get_db() as db:
+        row = await db.fetchrow(
+            "SELECT value FROM global_settings WHERE key = ?", (key,)
+        )
+    if not row:
+        return None
+    return row.get("value")
+
+
+async def set_global_setting(key: str, value: str) -> None:
+    """写 global_settings（key 冲突时更新 value 与 updated_at）。"""
+    async with get_db() as db:
+        await db.execute(
+            "INSERT INTO global_settings (key, value, updated_at) "
+            "VALUES (?, ?, CURRENT_TIMESTAMP) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value, "
+            "updated_at = CURRENT_TIMESTAMP",
+            (key, value),
+        )
+
+
+async def get_global_ollama_base_url() -> str:
+    """全局隧道地址（global_settings.ollama_base_url），未设置返回 ''。"""
+    value = await get_global_setting(GLOBAL_OLLAMA_BASE_URL_KEY)
+    return (value or "").strip()
+
+
+async def set_global_ollama_base_url(base_url: str) -> None:
+    """设置全局隧道地址。"""
+    await set_global_setting(GLOBAL_OLLAMA_BASE_URL_KEY, (base_url or "").strip())
+
+
+async def is_group_llm_allowed(group_id: int) -> bool:
+    """某群是否在本地模型白名单里。"""
+    async with get_db() as db:
+        row = await db.fetchrow(
+            "SELECT group_id FROM llm_allowed_groups WHERE group_id = ?",
+            (group_id,),
+        )
+    return row is not None
+
+
+async def get_llm_allowlist() -> list:
+    """本地模型白名单群 id 列表（按 group_id 排序）。"""
+    async with get_db() as db:
+        rows = await db.fetch(
+            "SELECT group_id FROM llm_allowed_groups ORDER BY group_id"
+        )
+    return [int(r["group_id"]) for r in rows]
+
+
+async def set_llm_allowlist(group_id: int, allowed: bool) -> None:
+    """增删本地模型白名单（供总控后台调用）。"""
+    async with get_db() as db:
+        if allowed:
+            await db.execute(
+                "INSERT OR IGNORE INTO llm_allowed_groups (group_id) VALUES (?)",
+                (group_id,),
+            )
+        else:
+            await db.execute(
+                "DELETE FROM llm_allowed_groups WHERE group_id = ?",
+                (group_id,),
+            )
+
+
+async def _ensure_llm_allowlist_seed() -> None:
+    """白名单初始种子：表为空时写入上述三个群；表非空时绝不覆盖。"""
+    async with get_db() as db:
+        count_row = await db.fetchrow(
+            "SELECT COUNT(*) AS cnt FROM llm_allowed_groups"
+        )
+        if count_row and int(count_row["cnt"]) > 0:
+            return
+        for group_id in LLM_ALLOWLIST_SEED_GROUPS:
+            await db.execute(
+                "INSERT OR IGNORE INTO llm_allowed_groups (group_id) VALUES (?)",
+                (group_id,),
+            )
+
+
+async def get_group_llm(group_id: int) -> tuple:
+    """取某群的 Ollama 地址和模型（回退链 v4.8，白名单版）：
+    1) 该群自己的 base_url（已设置且不是默认占位地址）；
+    2) 当且仅当该群在本地模型白名单里、且全局隧道地址已设置 → 全局地址；
+    3) settings 默认值。
+    模型始终取该群自己的配置（默认 qwen2.5:7b）。
+    注意：白名单只决定地址回退的第 2 步；聊天要不要回另由 llm_chat 的
+    白名单门判定；早报/快讯集中生成不走这条链（见 get_shared_llm）。"""
+    async with get_db() as db:
+        row = await db.fetchrow(
+            "SELECT base_url, model_name FROM group_llm_settings WHERE group_id = ?",
+            (group_id,),
+        )
+    model_name = (row.get("model_name") or "qwen2.5:7b").strip() if row else "qwen2.5:7b"
+    own = (row.get("base_url") or "").strip() if row else ""
+    if own and own.rstrip("/") != settings.OLLAMA_BASE_URL.rstrip("/"):
+        return own, model_name
+    if await is_group_llm_allowed(group_id):
+        glob = await get_global_ollama_base_url()
+        if glob:
+            return glob, model_name
+    return settings.OLLAMA_BASE_URL, model_name
+
+
+async def get_shared_llm(group_id: int | None = None) -> tuple:
+    """集中任务（早报摘要、突发打分/翻译）共用的 LLM 配置：地址只走全局
+    隧道（有全局值就用它，否则 settings 默认），不取任何群自己的 base_url，
+    也不受本地模型白名单限制——白名单只管聊天模型，早报分发按各群开关；
+    模型取指定群的配置，不指定群时默认 qwen2.5:7b。"""
+    base_url = await get_global_ollama_base_url() or settings.OLLAMA_BASE_URL
+    model_name = "qwen2.5:7b"
+    if group_id is not None:
+        async with get_db() as db:
+            row = await db.fetchrow(
+                "SELECT model_name FROM group_llm_settings WHERE group_id = ?",
+                (group_id,),
+            )
+        if row and (row.get("model_name") or "").strip():
+            model_name = row["model_name"].strip()
+    return base_url, model_name
 
 
 async def record_audit_log(

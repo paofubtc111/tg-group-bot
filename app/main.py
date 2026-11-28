@@ -18,7 +18,8 @@ from app.bot.handlers.moderation import (
     migrate_legacy_start_button,
     register_bot_commands,
 )
-from app.bot.handlers.ai_news import ai_news_loop
+from app.bot.handlers.ai_news import ai_news_loop, ensure_global_ollama_seed
+from app.bot.handlers.invite_link import backfill_missing_invite_links
 from app.bot.handlers.group_features import scheduled_sender_loop
 from app.bot.middlewares.group_tracker import GroupTrackerMiddleware
 from app.config import settings
@@ -52,6 +53,8 @@ def create_bot_and_dispatcher() -> tuple[Optional[Bot], Dispatcher]:
 @contextlib.asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db()
+    # v4.8：全局隧道地址为空时，从默认群（拥抱A i）那行一次性播种。
+    await ensure_global_ollama_seed()
     # v4.7：启动时一次性迁移 pao 旧菜单里的「/start」按钮（形状不符则不动）
     await migrate_legacy_start_button()
     bot, dp = create_bot_and_dispatcher()
@@ -61,6 +64,7 @@ async def lifespan(app: FastAPI):
     polling_task: Optional[asyncio.Task] = None
     scheduler_task: Optional[asyncio.Task] = None
     ai_news_task: Optional[asyncio.Task] = None
+    invite_backfill_task: Optional[asyncio.Task] = None
     if bot is not None:
         try:
             await recover_pending_verifications(bot)
@@ -90,9 +94,16 @@ async def lifespan(app: FastAPI):
         # AI 新闻后台任务：RSS 拉取 + 突发快讯 + 每日早报 (仅 Bot 在线时启动)
         ai_news_task = asyncio.create_task(ai_news_loop(bot))
 
+        # v4.8：启动时后台回填各群邀请链接（不阻塞启动；已有链接/非管理员的群跳过）
+        invite_backfill_task = asyncio.create_task(backfill_missing_invite_links(bot))
+
     try:
         yield
     finally:
+        if invite_backfill_task and not invite_backfill_task.done():
+            invite_backfill_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await invite_backfill_task
         if ai_news_task and not ai_news_task.done():
             ai_news_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):

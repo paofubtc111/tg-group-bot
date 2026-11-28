@@ -1,6 +1,6 @@
 import logging
-from typing import Any, Awaitable, Callable, Dict
-from aiogram import BaseMiddleware, Router
+from typing import Any, Awaitable, Callable, Dict, Optional
+from aiogram import BaseMiddleware, Bot, Router
 from aiogram.types import TelegramObject, Message, CallbackQuery, ChatMemberUpdated, Update
 
 from app.bot.handlers.group_features import check_rename_watch_with_bot, track_member_seen
@@ -78,12 +78,15 @@ class GroupTrackerMiddleware(BaseMiddleware):
 
 
 @tracker_router.my_chat_member()
-async def on_bot_member_updated(event: ChatMemberUpdated) -> None:
+async def on_bot_member_updated(event: ChatMemberUpdated, bot: Optional[Bot] = None) -> None:
     """
     当 Bot 被拉入群组、提升为管理员或移出群组时更新 group_settings.is_active，
     并在首次拉入 / 被踢后重新拉入时记下操作人（added_by_*）。
     操作人取自 event.from_user（Telegram API 的 from 字段）；机器人自己
     或无操作人时不记。已记过且 Bot 一直在群里时不再覆盖（例如仅提权为管理员）。
+
+    v4.8：bot 被拉进群时顺手拉取邀请链接（best-effort，失败只记日志）。
+    bot 由 aiogram 注入；直接调用（测试）时没传 bot 则跳过拉取。
     """
     if event.chat.type not in ("group", "supergroup"):
         return
@@ -121,3 +124,13 @@ async def on_bot_member_updated(event: ChatMemberUpdated) -> None:
                 "UPDATE group_settings SET is_active = ?, group_title = ?, updated_at = CURRENT_TIMESTAMP WHERE group_id = ?",
                 (1 if is_active else 0, title, event.chat.id),
             )
+
+    # v4.8：bot 被拉进群时顺手拉取邀请链接（best-effort，失败只记日志，
+    # 绝不阻塞 my_chat_member 处理；refresh 内部已有存值/非管理员时不调 Telegram）。
+    if is_active and bot is not None:
+        try:
+            from app.bot.handlers.invite_link import refresh_group_invite_link
+
+            await refresh_group_invite_link(bot, event.chat.id)
+        except Exception as exc:
+            logger.warning("拉取邀请链接失败 (group=%s): %s", event.chat.id, exc)

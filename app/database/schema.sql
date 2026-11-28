@@ -8,8 +8,23 @@ CREATE TABLE IF NOT EXISTS group_settings (
     added_by_user_id BIGINT,
     added_by_username TEXT,
     store_chat_data BOOLEAN DEFAULT FALSE,
+    invite_link TEXT DEFAULT '',
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 1b. 全局配置表（v4.8）：key/value 键值对，如全局 Ollama 隧道地址 ollama_base_url。
+CREATE TABLE IF NOT EXISTS global_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT DEFAULT '',
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 1c. 本地模型白名单（v4.8，pao 2026-11-29 02:13 定）：只有这里的群能用
+-- 本地聊天模型；种子为拥抱A i / FoxAI / Ant.AI，表非空后绝不覆盖 pao 的增删。
+CREATE TABLE IF NOT EXISTS llm_allowed_groups (
+    group_id INTEGER PRIMARY KEY,
+    added_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 -- 2. 独立消息模板库表 (解耦复用)

@@ -33,8 +33,13 @@ import feedparser
 import httpx
 from aiogram import Bot
 
-from app.config import settings
-from app.database.db import get_db
+from app.database.db import (
+    get_db,
+    get_global_ollama_base_url,
+    get_group_llm,
+    get_shared_llm,
+    set_global_ollama_base_url,
+)
 from app.bot.handlers.llm_chat import query_ollama_chat
 
 logger = logging.getLogger("tg-group-bot.ai_news")
@@ -430,16 +435,21 @@ async def get_enabled_groups(kind: str) -> list:
     return rows
 
 
-async def get_group_llm(group_id: int) -> tuple:
-    """取某群的 Ollama 地址和模型（群配置优先，没有则用全局默认）。"""
+async def ensure_global_ollama_seed() -> None:
+    """启动时一次性播种全局隧道地址：全局值为空时，从默认群（拥抱A i，
+    DEFAULT_GROUP_ID）那行复制已验证过的 https trycloudflare 地址；
+    已有全局值时绝不覆盖；那行不是 https 隧道地址时不播种。"""
+    if await get_global_ollama_base_url():
+        return
     async with get_db() as db:
         row = await db.fetchrow(
-            "SELECT base_url, model_name FROM group_llm_settings WHERE group_id = ?",
-            (group_id,),
+            "SELECT base_url FROM group_llm_settings WHERE group_id = ?",
+            (DEFAULT_GROUP_ID,),
         )
-    if row and (row.get("base_url") or "").strip():
-        return row["base_url"].strip(), (row.get("model_name") or "qwen2.5:7b").strip()
-    return settings.OLLAMA_BASE_URL, "qwen2.5:7b"
+    url = (row.get("base_url") or "").strip() if row else ""
+    if url.startswith("https://") and "trycloudflare.com" in url:
+        await set_global_ollama_base_url(url)
+        logger.info("全局 Ollama 隧道地址已从默认群播种（v4.8 一次性）")
 
 
 def _parse_keywords(text: str) -> list:
@@ -648,8 +658,9 @@ async def check_breaking_news(bot: Bot) -> None:
         it["id"] for items in group_breaking.values() for it in items
         if not _is_bwenews_item(it) and not _is_feed_item(it)
     }
-    # 各群共用第一群的 Ollama 配置（打分和翻译都走它）。
-    base_url, model_name = await get_group_llm(groups[0]["group_id"])
+    # 各群共用集中配置（打分和翻译都走它）：只走全局隧道地址，
+    # 不依赖各群自己的 base_url，也不受本地模型白名单限制（v4.8）。
+    base_url, model_name = await get_shared_llm(groups[0]["group_id"])
     scores: dict = {}
     if candidate_ids:
         ollama_ok = True
@@ -771,13 +782,17 @@ async def check_breaking_news(bot: Bot) -> None:
 
 
 async def send_daily_digest(bot: Bot) -> None:
-    """到点的群发昨日早报。没新闻就不发；Ollama 不通降级为标题清单。"""
+    """到点的群发昨日早报：摘要只生成一次（集中生成，走全局隧道地址），
+    同一份文本发给所有开了早报的群；Ollama 不通降级为标题清单，同样
+    发给所有开了早报的群（v4.8）。没新闻就不发；白名单只管聊天模型，
+    不影响早报分发。"""
     groups = await get_enabled_groups("daily")
     if not groups:
         return
     now = datetime.now(CST)
     today_str = now.date().isoformat()
     yesterday = now.date() - timedelta(days=1)
+    due = []
     for cfg in groups:
         group_id = cfg["group_id"]
         daily_time = (cfg.get("daily_time") or DEFAULT_DAILY_TIME).strip()
@@ -787,31 +802,38 @@ async def send_daily_digest(bot: Bot) -> None:
             continue
         if (cfg.get("last_digest_date") or "") == today_str:
             continue
+        due.append(cfg)
+    if not due:
+        return
+    async with get_db() as db:
+        items = await db.fetch(
+            "SELECT * FROM ai_news_items "
+            "WHERE (substr(fetched_at, 1, 10) = ? OR substr(published_at, 1, 10) = ?) AND source NOT LIKE '方程式%' "
+            "ORDER BY id DESC LIMIT 10",
+            (yesterday.isoformat(), yesterday.isoformat()),
+        )
+    if not items:
         async with get_db() as db:
-            items = await db.fetch(
-                "SELECT * FROM ai_news_items "
-                "WHERE (substr(fetched_at, 1, 10) = ? OR substr(published_at, 1, 10) = ?) AND source NOT LIKE '方程式%' "
-                "ORDER BY id DESC LIMIT 10",
-                (yesterday.isoformat(), yesterday.isoformat()),
-            )
-        if not items:
-            async with get_db() as db:
+            for cfg in due:
                 await db.execute(
                     "UPDATE ai_news_settings SET last_digest_date = ? WHERE group_id = ?",
-                    (today_str, group_id),
+                    (today_str, cfg["group_id"]),
                 )
-            continue
-        date_label = f"{yesterday.month}月{yesterday.day}日"
-        base_url, model_name = await get_group_llm(group_id)
-        system_prompt = DIGEST_SYSTEM_PROMPT.replace("{date}", date_label)
-        user_prompt = build_digest_user_prompt(date_label, items)
-        digest = await _generate_digest_with_language_guard(
-            base_url, model_name, system_prompt, user_prompt, group_id
-        )
-        if not digest:
-            digest = build_fallback_digest(date_label, items)
-            logger.warning("早报 LLM 摘要失败 (group=%s)，已降级为标题清单", group_id)
-        digest = _sanitize_telegram_html(digest)
+        return
+    date_label = f"{yesterday.month}月{yesterday.day}日"
+    # 摘要只生成一次：集中配置（全局隧道地址），同一份文本发给所有到点的群。
+    base_url, model_name = await get_shared_llm(due[0]["group_id"])
+    system_prompt = DIGEST_SYSTEM_PROMPT.replace("{date}", date_label)
+    user_prompt = build_digest_user_prompt(date_label, items)
+    digest = await _generate_digest_with_language_guard(
+        base_url, model_name, system_prompt, user_prompt, due[0]["group_id"]
+    )
+    if not digest:
+        digest = build_fallback_digest(date_label, items)
+        logger.warning("早报 LLM 摘要失败（%s 个群到点），已降级为标题清单", len(due))
+    digest = _sanitize_telegram_html(digest)
+    for cfg in due:
+        group_id = cfg["group_id"]
         try:
             await bot.send_message(chat_id=group_id, text=digest, disable_web_page_preview=True)
             logger.info("每日早报已发 (group=%s, %s 条新闻)", group_id, len(items))

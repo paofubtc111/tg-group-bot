@@ -575,6 +575,7 @@
           <div class="p-3 rounded-xl bg-[var(--md-surface-container-low)] border border-[var(--md-outline-variant)] space-y-1.5">
             <label class="block text-xs font-semibold text-[var(--md-on-surface)]" data-tx="ui.llm.label01">Ollama 服务端地址 (Base URL)</label>
             <input id="llm-base-url" type="text" placeholder="http://host.docker.internal:11434" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--md-surface-container-low)] border border-[var(--md-outline-variant)] text-xs text-[var(--md-on-surface)] font-mono" />
+            <p id="llm-effective-hint" class="text-[11px] text-[var(--md-on-surface-variant)]"></p>
           </div>
 
           <div class="p-3 rounded-xl bg-[var(--md-surface-container-low)] border border-[var(--md-outline-variant)] space-y-1.5">
@@ -3097,6 +3098,9 @@
       appState.rules = (mod && mod.rules) || [];
       appState.llm = (llm && llm.llm) || {};
       appState.llm.history_count = (llm && llm.history_count) ?? 0;
+      appState.llm.effective_base_url = (llm && llm.effective_base_url) || '';
+      appState.llm.base_url_source = (llm && llm.base_url_source) || 'default';
+      appState.llm.llm_allowed = (llm && llm.llm_allowed);
       appState.aiNews = (an && an.ai_news) || {};
       appState.aiNews.items_count = (an && an.news_items_count) ?? 0;
       appState.fortune = (ft && ft.fortune) || {};
@@ -4363,6 +4367,22 @@
       document.getElementById('llm-ctx-mode').value = l.context_mode || 'user_isolated';
       document.getElementById('llm-ctx-limit').value = l.context_limit ?? 6;
       document.getElementById('llm-history-count').textContent = String(l.history_count ?? 0);
+      // v4.8 只读提示：白名单优先——不在白名单的群提示去总控后台添加；
+      // 在白名单的群说明当前实际用的是全局隧道地址还是本群单独地址。
+      const llmHint = document.getElementById('llm-effective-hint');
+      if (llmHint) {
+        if (l.llm_allowed === false) {
+          llmHint.textContent = '本群未加入本地模型白名单，请在总控后台添加';
+        } else if ((l.base_url_source || 'default') === 'group') {
+          llmHint.textContent = '当前实际使用：本群单独地址（上方地址）';
+        } else if ((l.base_url_source || 'default') === 'global') {
+          llmHint.textContent = '当前实际使用：全局隧道地址'
+            + (l.effective_base_url ? '（' + l.effective_base_url + '）' : '')
+            + '——上方地址是默认占位，不生效';
+        } else {
+          llmHint.textContent = '当前实际使用：默认地址（未配置全局隧道地址）';
+        }
+      }
     }
 
     async function saveLLMSettings() {

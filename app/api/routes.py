@@ -5,6 +5,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlparse
 
 from aiogram.types import ChatPermissions
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -26,7 +27,14 @@ from app.database.db import (
     ensure_default_panel_texts,
     ensure_group_initialized,
     get_db,
+    get_global_ollama_base_url,
+    get_global_setting,
+    get_group_llm,
+    get_llm_allowlist,
+    is_group_llm_allowed,
     record_audit_log,
+    set_global_setting,
+    set_llm_allowlist,
 )
 from app.panel_texts import DEFAULT_PANEL_TEXTS, panel_text_placeholders
 
@@ -978,6 +986,96 @@ def _require_bot_settings_editor(auth: dict) -> str:
     return str(uid)
 
 
+# ==================== v4.8 全局 Ollama 隧道地址 + 本地模型白名单 ====================
+
+
+class OllamaTunnelPayload(BaseModel):
+    base_url: str
+
+
+def _valid_ollama_base_url(raw: str) -> str:
+    """校验 Ollama 地址是合法 http(s) URL，返回去掉尾部斜杠的地址；非法返回 ''。"""
+    url = (raw or "").strip()
+    if not url:
+        return ""
+    try:
+        parsed = urlparse(url)
+    except Exception:
+        return ""
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return ""
+    return url.rstrip("/")
+
+
+@api_router.get("/api/ollama-tunnel")
+async def api_get_ollama_tunnel(auth: dict = Depends(_dual_auth)) -> dict:
+    """返回当前全局 Ollama 隧道地址（v4.8；未设置返回空字符串）。"""
+    value = await get_global_setting("ollama_base_url")
+    return {"status": "ok", "base_url": (value or "").strip()}
+
+
+@api_router.post("/api/ollama-tunnel")
+async def api_set_ollama_tunnel(
+    payload: OllamaTunnelPayload, auth: dict = Depends(_dual_auth)
+) -> dict:
+    """设置全局 Ollama 隧道地址（v4.8；看门狗写这里，各群没配单独地址时
+    且在白名单里才走它）。非法地址 400。"""
+    base_url = _valid_ollama_base_url(payload.base_url)
+    if not base_url:
+        raise HTTPException(status_code=400, detail="base_url 必须是合法的 http(s) 地址")
+    await set_global_setting("ollama_base_url", base_url)
+    return {"status": "ok", "base_url": base_url}
+
+
+class LlmAllowlistPayload(BaseModel):
+    group_id: int
+    allowed: bool
+
+
+@api_router.get("/api/llm-allowlist")
+async def api_get_llm_allowlist(auth: dict = Depends(_dual_auth)) -> dict:
+    """本地模型白名单（v4.8）：返回可用本地聊天模型的群 id 列表（带群名）。"""
+    ids = await get_llm_allowlist()
+    async with get_db() as db:
+        rows = await db.fetch("SELECT group_id, group_title FROM group_settings")
+    titles = {int(r["group_id"]): r.get("group_title") for r in rows}
+    return {
+        "status": "ok",
+        "allowed_groups": [
+            {"group_id": gid, "group_title": titles.get(gid)} for gid in ids
+        ],
+    }
+
+
+@api_router.post("/api/llm-allowlist")
+async def api_set_llm_allowlist(
+    payload: LlmAllowlistPayload, auth: dict = Depends(_dual_auth)
+) -> dict:
+    """增删本地模型白名单（v4.8）：写权限与 bot-welcome/bot-menu 一致，
+    仅 8449446199 / 5853665560（或 X-Admin-Token）；group_id 不在
+    group_settings 里 → 404。"""
+    operator = _require_bot_settings_editor(auth)
+    async with get_db() as db:
+        row = await db.fetchrow(
+            "SELECT group_id FROM group_settings WHERE group_id = ?",
+            (payload.group_id,),
+        )
+    if row is None:
+        raise HTTPException(status_code=404, detail="群不存在")
+    await set_llm_allowlist(payload.group_id, bool(payload.allowed))
+    logger.info(
+        "本地模型白名单更新 (group=%s, allowed=%s, by=%s)",
+        payload.group_id,
+        payload.allowed,
+        operator,
+    )
+    return {
+        "status": "ok",
+        "group_id": payload.group_id,
+        "allowed": bool(payload.allowed),
+    }
+
+
 @api_router.get("/api/bot-welcome")
 async def api_get_bot_welcome(auth: dict = Depends(_dual_auth)) -> dict:
     async with get_db() as db:
@@ -1328,7 +1426,23 @@ async def api_get_llm(
             "SELECT COUNT(*) AS cnt FROM llm_chat_history WHERE group_id = ?",
             (group_id,),
         )
-    return {"llm": llm, "history_count": history_cnt["cnt"] if history_cnt else 0}
+    # v4.8 只读提示：该群实际用的地址来源（本群单独地址 / 全局隧道地址 /
+    # 默认值）与是否在本地模型白名单里。
+    effective_base_url, _model = await get_group_llm(group_id)
+    own = ((llm or {}).get("base_url") or "").strip()
+    if own and own.rstrip("/") != settings.OLLAMA_BASE_URL.rstrip("/"):
+        base_url_source = "group"
+    elif (await get_global_ollama_base_url()) and await is_group_llm_allowed(group_id):
+        base_url_source = "global"
+    else:
+        base_url_source = "default"
+    return {
+        "llm": llm,
+        "history_count": history_cnt["cnt"] if history_cnt else 0,
+        "effective_base_url": effective_base_url,
+        "base_url_source": base_url_source,
+        "llm_allowed": await is_group_llm_allowed(group_id),
+    }
 
 
 @api_router.post("/api/group/{group_id}/llm")
@@ -1577,7 +1691,7 @@ async def api_admin_groups(request: Request) -> dict:
     async with get_db() as db:
         rows = await db.fetch(
             "SELECT group_id, group_title, is_active, added_by_user_id, "
-            "added_by_username, store_chat_data, created_at, updated_at "
+            "added_by_username, store_chat_data, invite_link, created_at, updated_at "
             "FROM group_settings ORDER BY group_id"
         )
     groups = []
@@ -1592,6 +1706,7 @@ async def api_admin_groups(request: Request) -> dict:
                 "added_by_user_id": row.get("added_by_user_id"),
                 "added_by_username": row.get("added_by_username"),
                 "store_chat_data": bool(row.get("store_chat_data")),
+                "invite_link": row.get("invite_link") or "",
                 "created_at": created_at.isoformat() if hasattr(created_at, "isoformat") else created_at,
                 "updated_at": updated_at.isoformat() if hasattr(updated_at, "isoformat") else updated_at,
             }
