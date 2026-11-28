@@ -18,9 +18,12 @@
   菜单停用时不发键盘；群聊 /start 分支不动。
 """
 import asyncio
+import hashlib
+import hmac
 import json
 import os
 import sys
+from urllib.parse import urlencode
 
 os.environ["DATABASE_PATH"] = "/tmp/test_bot_welcome_menu.db"
 os.environ["BOT_TOKEN"] = "123456:TESTTOKEN"
@@ -30,7 +33,6 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from fastapi.testclient import TestClient
 
-from app.api.auth import get_current_user
 from app.config import settings
 from app.database.db import (
     DEFAULT_BOT_MENU_BUTTONS,
@@ -44,6 +46,21 @@ from app.database.db import (
 SUPER = 8449446199
 SMALL = 5853665560
 OTHER = 333333
+TEST_BOT_TOKEN = "123456:TESTTOKEN"
+
+
+def sign_init_data(uid):
+    """按 Telegram WebApp 规则给 uid 签一份 X-Telegram-Init-Data。
+    v4.5 起接口走双鉴权（_dual_auth），不再依赖 get_current_user，
+    所以旧测试的 as_user 改为发真实签名头（与 test_panel_texts 同款）。"""
+    user = json.dumps(
+        {"id": uid, "first_name": "T", "username": "t"}, separators=(",", ":")
+    )
+    params = {"auth_date": "1700000000", "user": user}
+    dcs = "\n".join(f"{k}={v}" for k, v in sorted(params.items()))
+    secret = hmac.new(b"WebAppData", TEST_BOT_TOKEN.encode(), hashlib.sha256).digest()
+    digest = hmac.new(secret, dcs.encode(), hashlib.sha256).hexdigest()
+    return urlencode({**params, "hash": digest})
 
 EXPECTED_WELCOME_TEXT = (
     "👋 <b>欢迎使用群组自动化管理与本地 AI 交互管家！</b>\n\n"
@@ -129,8 +146,8 @@ async def main():
     ok = True
 
     def as_user(uid):
-        app.dependency_overrides[get_current_user] = lambda: {
-            "id": uid, "first_name": "T", "username": "t"}
+        client.headers.update(
+            {"X-Telegram-Init-Data": sign_init_data(uid)})
 
     # 1. 欢迎语默认行内容正确
     async with get_db() as db:

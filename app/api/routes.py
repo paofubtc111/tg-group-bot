@@ -841,6 +841,8 @@ async def api_save_welcome(
 # ==================== 4.5 机器人私聊欢迎语与底部菜单 ====================
 # v4.1：私聊 /start 欢迎语与 reply keyboard 菜单改为库里可配（单行 id=1）。
 # 写操作只放行 pao 的两个号；GET 任何面板用户可读。
+# v4.5：四个接口改成与 panel-texts 相同的双鉴权（X-Admin-Token 或 initData），
+# 供总控后台 Space 服务端调用；写权限不变，仍只限白名单两个号。
 # 审计：record_audit_log 要求 group_id 外键关联 group_settings，
 # 这里没有归属群组、group_id=0 在库里不存在会触发外键失败，所以不写
 # admin_audit_logs，改用 logger 记一条（见各 POST 末尾）。
@@ -920,18 +922,54 @@ def _row_to_bot_menu(row: dict) -> dict:
     }
 
 
-def _require_bot_settings_editor(user: dict) -> int:
-    uid = int(user["id"])
+async def _dual_auth(request: Request) -> dict:
+    """双鉴权（与 _panel_texts_auth 同一套语义，供 bot-welcome/bot-menu
+    与 panel-texts 共用）：X-Admin-Token（ADMIN_SYNC_TOKEN）或 Telegram
+    WebApp 签名，任一通过即可读；写权限由调用方再按 operator 校验。
+    未通过时 401；语义与 get_current_user 一致（含 DEV_MODE 回退）。
+    ADMIN_SYNC_TOKEN 未配置时 admin 路径不通过。"""
+    token = settings.ADMIN_SYNC_TOKEN
+    if token:
+        got = request.headers.get("X-Admin-Token", "")
+        if got and got == token:
+            return {"user": None, "via_admin_token": True}
+    init_data = request.headers.get("X-Telegram-Init-Data", "")
+    if init_data:
+        user = verify_init_data(init_data, settings.BOT_TOKEN)
+        if user and "id" in user:
+            return {"user": user, "via_admin_token": False}
+    if settings.DEV_MODE:
+        return {
+            "user": {
+                "id": settings.DEV_ADMIN_ID,
+                "first_name": "DevAdmin",
+                "username": "dev_admin",
+            },
+            "via_admin_token": False,
+        }
+    raise HTTPException(
+        status_code=401,
+        detail="Telegram WebApp 签名校验失败或缺少 X-Telegram-Init-Data 请求头",
+    )
+
+
+def _require_bot_settings_editor(auth: dict) -> str:
+    """bot-welcome/bot-menu 写权限：X-Admin-Token 通过直接放行，
+    operator 记 "admin_token"；否则按 initData 用户 id 查白名单，
+    非白名单 403。返回记日志用的 operator（admin_token 或用户 id）。"""
+    if auth["via_admin_token"]:
+        return "admin_token"
+    uid = int(auth["user"]["id"])
     if uid not in BOT_WELCOME_MENU_EDITORS:
         raise HTTPException(
             status_code=403,
             detail="无权修改机器人欢迎语/菜单：仅限指定管理员",
         )
-    return uid
+    return str(uid)
 
 
 @api_router.get("/api/bot-welcome")
-async def api_get_bot_welcome(user: dict = Depends(get_current_user)) -> dict:
+async def api_get_bot_welcome(auth: dict = Depends(_dual_auth)) -> dict:
     async with get_db() as db:
         row = await db.fetchrow(
             "SELECT * FROM bot_welcome_settings WHERE id = ?", (1,)
@@ -943,9 +981,9 @@ async def api_get_bot_welcome(user: dict = Depends(get_current_user)) -> dict:
 
 @api_router.post("/api/bot-welcome")
 async def api_save_bot_welcome(
-    payload: BotWelcomePayload, user: dict = Depends(get_current_user)
+    payload: BotWelcomePayload, auth: dict = Depends(_dual_auth)
 ) -> dict:
-    uid = _require_bot_settings_editor(user)
+    operator = _require_bot_settings_editor(auth)
     ok, tag, reason = _tags_balanced(payload.text)
     if not ok:
         if reason == "open":
@@ -981,12 +1019,12 @@ async def api_save_bot_welcome(
         row = await db.fetchrow(
             "SELECT * FROM bot_welcome_settings WHERE id = ?", (1,)
         )
-    logger.info("机器人欢迎语已更新: operator_id=%s", uid)
+    logger.info("机器人欢迎语已更新: operator_id=%s", operator)
     return {"bot_welcome": _row_to_bot_welcome(row)}
 
 
 @api_router.get("/api/bot-menu")
-async def api_get_bot_menu(user: dict = Depends(get_current_user)) -> dict:
+async def api_get_bot_menu(auth: dict = Depends(_dual_auth)) -> dict:
     async with get_db() as db:
         row = await db.fetchrow(
             "SELECT * FROM bot_menu_settings WHERE id = ?", (1,)
@@ -998,9 +1036,9 @@ async def api_get_bot_menu(user: dict = Depends(get_current_user)) -> dict:
 
 @api_router.post("/api/bot-menu")
 async def api_save_bot_menu(
-    payload: BotMenuPayload, user: dict = Depends(get_current_user)
+    payload: BotMenuPayload, auth: dict = Depends(_dual_auth)
 ) -> dict:
-    uid = _require_bot_settings_editor(user)
+    operator = _require_bot_settings_editor(auth)
     buttons_json = json.dumps(
         [[b.model_dump() for b in row] for row in payload.buttons],
         ensure_ascii=False,
@@ -1023,7 +1061,9 @@ async def api_save_bot_menu(
             "SELECT * FROM bot_menu_settings WHERE id = ?", (1,)
         )
     logger.info(
-        "机器人底部菜单已更新: operator_id=%s enabled=%s", uid, payload.enabled
+        "机器人底部菜单已更新: operator_id=%s enabled=%s",
+        operator,
+        payload.enabled,
     )
     return {"bot_menu": _row_to_bot_menu(row)}
 
@@ -1043,30 +1083,9 @@ class PanelTextsPayload(BaseModel):
 async def _panel_texts_auth(request: Request) -> dict:
     """面板文字目录鉴权：X-Admin-Token（ADMIN_SYNC_TOKEN）或 Telegram WebApp 签名，
     任一通过即可读；写权限由调用方再按 operator 校验。
-    未通过时 401；语义与 get_current_user 一致（含 DEV_MODE 回退）。"""
-    token = settings.ADMIN_SYNC_TOKEN
-    if token:
-        got = request.headers.get("X-Admin-Token", "")
-        if got and got == token:
-            return {"user": None, "via_admin_token": True}
-    init_data = request.headers.get("X-Telegram-Init-Data", "")
-    if init_data:
-        user = verify_init_data(init_data, settings.BOT_TOKEN)
-        if user and "id" in user:
-            return {"user": user, "via_admin_token": False}
-    if settings.DEV_MODE:
-        return {
-            "user": {
-                "id": settings.DEV_ADMIN_ID,
-                "first_name": "DevAdmin",
-                "username": "dev_admin",
-            },
-            "via_admin_token": False,
-        }
-    raise HTTPException(
-        status_code=401,
-        detail="Telegram WebApp 签名校验失败或缺少 X-Telegram-Init-Data 请求头",
-    )
+    未通过时 401；语义与 get_current_user 一致（含 DEV_MODE 回退）。
+    实现与 bot-welcome/bot-menu 共用 _dual_auth。"""
+    return await _dual_auth(request)
 
 
 @api_router.get("/api/panel-texts")
