@@ -25,6 +25,7 @@ from app.bot.handlers.moderation import (
     check_admin_mention_mute,
     get_bot_menu_settings,
     inspect_and_moderate_message,
+    remember_last_message,
     send_private_welcome,
 )
 from app.bot.handlers.points import award_message_points, handle_points_commands
@@ -283,6 +284,10 @@ async def group_message_pipeline(message: types.Message, bot: Bot) -> None:
 
     # 第零步：群聊成员活跃登记与消息归档 (含被拦截的消息也归档, 便于统计)
     if is_group and message.from_user and (message.text or message.caption):
+        # v5.2：记下最新一条消息，供 @禁言成功后删除目标最近一条消息用
+        remember_last_message(
+            message.chat.id, message.from_user.id, message.message_id
+        )
         await track_member_message(message.chat.id, message.from_user)
         await log_group_message(
             message.chat.id,

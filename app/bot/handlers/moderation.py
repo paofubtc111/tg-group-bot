@@ -37,6 +37,29 @@ GENERAL_URL_REGEX = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
 ADMIN_MENTION_MUTE_REGEX = re.compile(r"禁言\s*(\d+)")
 MAX_ADMIN_MENTION_MUTE_HOURS = 8784  # Telegram 最大禁言时长
 
+# v5.2：群里每人最新一条消息的内存记录（(group_id, user_id) -> message_id），
+# 仅供 @禁言成功后删除该目标最近一条消息用。消息存档关着的群 group_messages
+# 表里没数据，只能靠这个内存表；重启后没有记录是正常的。
+_LAST_MESSAGE_IDS: dict[tuple[int, int], int] = {}
+_LAST_MESSAGE_IDS_MAX = 20000
+_LAST_MESSAGE_IDS_PRUNE = 5000
+
+
+def remember_last_message(chat_id: int, user_id: int, message_id: int) -> None:
+    """记下某人在某群最新一条消息（只记最新一条）。"""
+    key = (chat_id, user_id)
+    if key in _LAST_MESSAGE_IDS:
+        del _LAST_MESSAGE_IDS[key]
+    _LAST_MESSAGE_IDS[key] = message_id
+    if len(_LAST_MESSAGE_IDS) > _LAST_MESSAGE_IDS_MAX:
+        for old_key in list(_LAST_MESSAGE_IDS)[:_LAST_MESSAGE_IDS_PRUNE]:
+            del _LAST_MESSAGE_IDS[old_key]
+
+
+def pop_last_message_id(chat_id: int, user_id: int) -> Optional[int]:
+    """取走并删除某人在某群最新一条消息的记录，无记录返回 None。"""
+    return _LAST_MESSAGE_IDS.pop((chat_id, user_id), None)
+
 # v4.1：机器人私聊欢迎语 / 底部菜单（库里可配，见 bot_welcome_settings / bot_menu_settings）
 PANEL_OPEN_BUTTON_TEXT = "🎛️ 打开群管可视化控制面板 (Mini App)"
 MENU_HINT_TEXT = "👇 点下方菜单使用功能"
@@ -473,7 +496,20 @@ async def check_admin_mention_mute(message: types.Message, bot: Bot) -> bool:
         await message.reply(f"禁言失败：{exc}")
         return True
 
+    # v5.2：禁言成功后删掉该目标最近一条消息（内存里有记录才删；
+    # 已被删、太旧、没记录都静默跳过，不影响禁言结果和审计）
+    deleted_last = False
+    last_message_id = pop_last_message_id(chat_id, target_user_id)
+    if last_message_id is not None:
+        try:
+            await bot.delete_message(chat_id, last_message_id)
+            deleted_last = True
+        except Exception:
+            pass
+
     reply = f"已禁言 @{target_label} {hours} 小时"
+    if deleted_last:
+        reply += "，已删除其最近一条消息"
     if clamped:
         reply += "（已按上限 8784 小时执行）"
     await message.reply(reply)

@@ -2357,6 +2357,85 @@ async def api_member_action(
 
 
 # v5.0：禁言 / 封禁名单（按 Telegram 实时状态判定）
+# v5.2：禁言名单只列本机器人禁言的人（以机器人自己的记录为准）：
+#   黑名单 group_blacklist + 审计 admin_audit_logs 里最近一条禁言/解禁记录。
+#   强制订阅禁言无审计、入群验证进行中无审计，均无法识别，不列入。
+_MUTE_AUDIT_ACTIONS = {
+    "member_mute",
+    "admin_mention_mute",
+    "violation_mute",
+    "violation_mute_permanent",
+    "captcha_timeout_mute_permanent",
+}
+_UNMUTE_AUDIT_ACTIONS = {
+    "member_unmute",
+    "blacklist_unmute",
+    "captcha_passed",
+    "captcha_admin_approved",
+}
+# 禁言来源映射（行内 source 字段）：仅黑名单无审计记录时也按 timeout
+_MUTE_SOURCE = {
+    "captcha_timeout_mute_permanent": "timeout",
+    "member_mute": "admin",
+    "admin_mention_mute": "admin",
+    "violation_mute": "keyword",
+    "violation_mute_permanent": "keyword",
+}
+
+
+def _audit_target_user_id(action_type: str, detail: str) -> Optional[int]:
+    """从审计 detail 文本里解析被操作的目标用户 ID。
+
+    admin_audit_logs 没有目标用户列，各写入点的 detail 格式（已核实）：
+    - captcha_timeout_*/captcha_passed/member_*/blacklist_unmute：
+      "用户 {user_id} ..." / "对用户 {user_id} ..." / "黑名单用户 {user_id}"；
+      captcha_admin_approved 是 "管理员 {admin_id} 代为通过用户 {user_id} ..."，
+      其中 "用户 {user_id}" 只出现一次，就是目标。
+    - admin_mention_mute："... 通过 @提及禁言 @{label} ({user_id}) {hours} 小时"。
+      label 可能是无 username 用户的 full_name（含空格），解析锚定结尾
+      "({user_id}) {hours} 小时"，不用 @后非空格 的写法（空格处会断掉）。
+    - violation_*："拦截用户 {name} ({user_id}): ..."。
+    解析不到返回 None（该条忽略）。
+    """
+    detail = detail or ""
+    if action_type == "admin_mention_mute":
+        # detail 形如 "管理员 {admin名} ({admin_id}) 通过 @提及禁言 @{label} ({target}) {hours} 小时"；
+        # label 可能是无 username 用户的 full_name（含空格），@\S+ 会在空格处断掉解析不到，
+        # 故锚定结尾 "({target}) {hours} 小时" 取目标。
+        m = re.search(r"\((\d+)\) \d+ 小时\s*$", detail)
+        return int(m.group(1)) if m else None
+    if action_type.startswith("violation_"):
+        # detail 形如 "拦截用户 {name} ({user_id}): {原因} -> ..."；
+        # 只取冒号前的 "(id):"，避免名字里自带 "(数字)" 时错解析。
+        m = re.search(r"\((\d+)\):", detail)
+        return int(m.group(1)) if m else None
+    m = re.search(r"用户 (\d+)", detail)
+    return int(m.group(1)) if m else None
+
+
+def _restricted_until(until_date) -> tuple:
+    """until_date 转 (iso 字符串或 None, 是否永久)。
+
+    until_date 为 None 本来就是永久；epoch 0（1970-01-01，时间戳 <= 0）
+    是 Telegram 永久限制的另一种写法，也按永久处理。
+    """
+    if until_date is None:
+        return None, True
+    ts = None
+    if isinstance(until_date, datetime):
+        try:
+            ts = until_date.timestamp()
+        except Exception:
+            ts = None
+    elif isinstance(until_date, (int, float)):
+        ts = until_date
+    if ts is not None and ts <= 0:
+        return None, True
+    if hasattr(until_date, "isoformat"):
+        return until_date.isoformat(), False
+    return None, True
+
+
 @api_router.get("/api/group/{group_id}/restricted")
 async def api_get_restricted(
     group_id: int,
@@ -2373,41 +2452,87 @@ async def api_get_restricted(
             "SELECT user_id, username, first_name FROM group_members WHERE group_id = ?",
             (group_id,),
         )
+        blacklist_rows = await db.fetch(
+            "SELECT user_id FROM group_blacklist WHERE group_id = ?",
+            (group_id,),
+        )
+        audit_actions = sorted(_MUTE_AUDIT_ACTIONS | _UNMUTE_AUDIT_ACTIONS)
+        audit_rows = await db.fetch(
+            "SELECT log_id, action_type, detail FROM admin_audit_logs "
+            "WHERE group_id = ? AND action_type IN ("
+            + ", ".join("?" for _ in audit_actions)
+            + ") ORDER BY log_id DESC",
+            (group_id, *audit_actions),
+        )
 
-    async def _fetch_member(row):
+    # 每个用户最近一条禁言/解禁记录（log_id 最大的一条；audit 按 log_id 倒序取首条）
+    latest_audit: dict = {}
+    for r in audit_rows:
+        target = _audit_target_user_id(r["action_type"], r.get("detail") or "")
+        if target is None or target in latest_audit:
+            continue
+        latest_audit[target] = r["action_type"]
+
+    # 候选禁言用户：黑名单 ∪ 最近一条是禁言类的人；最近一条是解禁类则排除
+    muted_source: dict = {}
+    for r in blacklist_rows:
+        uid = int(r["user_id"])
+        latest = latest_audit.get(uid)
+        if latest in _UNMUTE_AUDIT_ACTIONS:
+            continue
+        if latest in _MUTE_AUDIT_ACTIONS:
+            muted_source[uid] = _MUTE_SOURCE[latest]
+        else:
+            muted_source[uid] = "timeout"
+    for uid, latest in latest_audit.items():
+        if latest in _MUTE_AUDIT_ACTIONS and uid not in muted_source:
+            muted_source[uid] = _MUTE_SOURCE[latest]
+
+    members_by_id = {int(r["user_id"]): r for r in rows}
+    fetch_ids = sorted(set(members_by_id) | set(muted_source))
+
+    async def _fetch_member(user_id):
         try:
-            member = await bot.get_chat_member(group_id, row["user_id"])
+            member = await bot.get_chat_member(group_id, user_id)
         except Exception as exc:
-            logger.warning("查询成员状态失败 (user=%s): %s", row["user_id"], exc)
+            logger.warning("查询成员状态失败 (user=%s): %s", user_id, exc)
             return None
-        return row, member
+        return user_id, member
 
     sem = asyncio.Semaphore(10)
 
-    async def _fetch_guarded(row):
+    async def _fetch_guarded(user_id):
         async with sem:
-            return await _fetch_member(row)
+            return await _fetch_member(user_id)
 
-    results = await asyncio.gather(*(_fetch_guarded(r) for r in rows))
+    results = await asyncio.gather(*(_fetch_guarded(uid) for uid in fetch_ids))
 
     muted: list = []
     banned: list = []
     for item in results:
         if item is None:
             continue
-        row, member = item
-        if member.status == "restricted":
-            until_date = getattr(member, "until_date", None)
+        user_id, member = item
+        if member.status == "restricted" and user_id in muted_source:
+            until_iso, is_permanent = _restricted_until(
+                getattr(member, "until_date", None)
+            )
+            row = members_by_id.get(user_id) or {}
+            tg_user = getattr(member, "user", None)
             muted.append(
                 {
-                    "user_id": row["user_id"],
-                    "username": row.get("username") or "",
-                    "first_name": row.get("first_name") or "",
-                    "until_date": until_date.isoformat() if until_date else None,
-                    "is_permanent": until_date is None,
+                    "user_id": user_id,
+                    "username": row.get("username")
+                    or (getattr(tg_user, "username", None) or ""),
+                    "first_name": row.get("first_name")
+                    or (getattr(tg_user, "first_name", None) or ""),
+                    "until_date": until_iso,
+                    "is_permanent": is_permanent,
+                    "source": muted_source[user_id],
                 }
             )
-        elif member.status == "kicked":
+        elif member.status == "kicked" and user_id in members_by_id:
+            row = members_by_id[user_id]
             banned.append(
                 {
                     "user_id": row["user_id"],
@@ -2862,7 +2987,13 @@ async def api_get_group_stats(
             "SELECT COUNT(*) AS cnt FROM group_messages WHERE group_id = ?", (group_id,)
         )
         deletions = await db.fetchrow(
-            "SELECT COUNT(*) AS cnt FROM admin_audit_logs WHERE group_id = ? AND action_type LIKE 'violation%'",
+            "SELECT COUNT(*) AS cnt FROM admin_audit_logs WHERE group_id = ? "
+            "AND (action_type LIKE 'violation%' "
+            "OR action_type IN ('external_mention_deleted', 'delete_group_message'))",
+            (group_id,),
+        )
+        settings_row = await db.fetchrow(
+            "SELECT store_chat_data FROM group_settings WHERE group_id = ?",
             (group_id,),
         )
         verifications = await db.fetchrow(
@@ -2899,6 +3030,9 @@ async def api_get_group_stats(
         "total_messages": total_msgs["cnt"] if total_msgs else 0,
         "deletions": deletions["cnt"] if deletions else 0,
         "verifications": verifications["cnt"] if verifications else 0,
+        "store_chat_data": bool(settings_row["store_chat_data"])
+        if settings_row
+        else False,
     }
 
 
@@ -4448,7 +4582,9 @@ async def api_get_dashboard(
         kicks = await db.fetchrow(
             """
             SELECT COUNT(*) AS cnt FROM admin_audit_logs
-            WHERE group_id = ? AND action_type LIKE 'member_%'
+            WHERE group_id = ? AND action_type IN ('member_kick', 'member_ban',
+              'captcha_timeout_kick', 'captcha_timeout_ban', 'raid_kick',
+              'violation_kick', 'violation_ban')
               AND date(created_at, '+8 hours') = date('now', '+8 hours')
             """,
             (group_id,),

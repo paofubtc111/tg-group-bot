@@ -19,8 +19,10 @@
    "禁言0 @bob"→按 1 小时、text_mention 直取 user.id、@大小写不敏感、
    无数字不触发、非管理员不触发、开关关不触发、私聊不触发、
    @查不到回“找不到 …”并返回 True、目标是管理员回“不能禁言管理员”；
-5. GET /restricted 扫描分流：restricted（含 until_date / 永久）→ muted，
-   kicked → banned，left / member / 查询异常 → 两边都不进；bot 为 None → 503；
+5. GET /restricted 扫描分流（v5.2 语义：只列本机器人禁言的人，须有审计/黑名单
+   记录）：restricted + 禁言记录（含 until_date / 永久）→ muted，
+   kicked → banned，left / member / 查询异常 / TG 受限但无机器人记录 → 两边
+   都不进；bot 为 None → 503；
 6. moderation 接线：Payload 默认 admin_mention_mute=True、_NEW_COLUMNS 迁移列、
    schema.sql / schema_pg.sql 列、GET moderation 含该字段、POST 保存生效、
    导出 SELECT 含该字段；
@@ -513,6 +515,16 @@ async def test_restricted_endpoint():
         MUTED_UNTIL: datetime(2026, 12, 1, 10, 0, 0, tzinfo=timezone.utc),
     }
     bot.errors = {ERR_USER: RuntimeError("network down")}
+    # v5.2：/restricted 只列本机器人禁言的人——被禁言的两位须有机器人自己的
+    # 禁言记录（这里用面板禁言 member_mute 的真实 detail 格式），否则不列入。
+    async with get_db() as db:
+        for uid in (MUTED_UNTIL, MUTED_PERM):
+            await db.execute(
+                "INSERT INTO admin_audit_logs"
+                " (group_id, operator_id, operator_name, action_type, detail)"
+                " VALUES (?, ?, ?, 'member_mute', ?)",
+                (GROUP, ADMIN, "小明", f"管理员对用户 {uid} 执行禁言 1 小时"),
+            )
     app.state.bot = bot
 
     r = client.get(f"/api/group/{GROUP}/restricted")
@@ -839,9 +851,9 @@ def test_llm_pipeline_order():
 
 
 def test_main_script_node_check():
-    """按行号抽取主 <script> 块（1687 行 <script> 至 6542 行 </script> 之间）
+    """按行号抽取主 <script> 块（1697 行 <script> 至 6600 行 </script> 之间）
     跑 node --check；不按 <script> 标签行匹配，避免把标签本身带进去误报。
-    行号随 v5.1 验证超时禁言抽屉加入而移动（v5.0 是 1675/6427）。"""
+    行号随 v5.2 成员列表抽屉加入而移动（v5.1 是 1687/6542，v5.0 是 1675/6427）。"""
     html_path = os.path.join(os.path.dirname(__file__), "..",
                              "app/web/templates/index.html")
     with open(html_path, encoding="utf-8") as f:
@@ -851,10 +863,10 @@ def test_main_script_node_check():
     script_closes = [i for i, ln in enumerate(lines)
                      if ln.strip() == "</script>"]
     ok = True
-    ok &= check("主 <script> 块行号定位：最后一个 <script> 在 1687 行",
-                script_opens and script_opens[-1] + 1 == 1687)
-    ok &= check("主 </script> 在 6542 行",
-                script_closes and script_closes[-1] + 1 == 6542)
+    ok &= check("主 <script> 块行号定位：最后一个 <script> 在 1697 行",
+                script_opens and script_opens[-1] + 1 == 1697)
+    ok &= check("主 </script> 在 6600 行",
+                script_closes and script_closes[-1] + 1 == 6600)
     if not ok:
         return False
     js_path = "/tmp/test_mute_hours_main_script.js"
