@@ -3,6 +3,7 @@ import html
 import json
 import logging
 import re
+from datetime import datetime, timezone
 from typing import Optional
 
 from aiogram import Bot, F, Router, types
@@ -31,6 +32,10 @@ router = Router(name="moderation_router")
 
 TG_LINK_REGEX = re.compile(r"(?:https?://)?(?:t\.me|telegram\.me|telegram\.dog)/[a-zA-Z0-9_+@-]+", re.IGNORECASE)
 GENERAL_URL_REGEX = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
+
+# v5.0：管理员 @提及禁言 —— "@某人 禁言 N 小时"，N 为小时数
+ADMIN_MENTION_MUTE_REGEX = re.compile(r"禁言\s*(\d+)")
+MAX_ADMIN_MENTION_MUTE_HOURS = 8784  # Telegram 最大禁言时长
 
 # v4.1：机器人私聊欢迎语 / 底部菜单（库里可配，见 bot_welcome_settings / bot_menu_settings）
 PANEL_OPEN_BUTTON_TEXT = "🎛️ 打开群管可视化控制面板 (Mini App)"
@@ -381,6 +386,106 @@ def _entity_text(text: str, entity) -> str:
         return raw[start:end].decode("utf-16-le")
     except Exception:
         return text[entity.offset:entity.offset + entity.length]
+
+
+# v5.0：管理员 @提及禁言 —— 管理员在群里发 "@某人 禁言 N 小时" 直接禁言目标 N 小时。
+# 命中并处理返回 True（管道不再往下走），没命中返回 False。
+async def check_admin_mention_mute(message: types.Message, bot: Bot) -> bool:
+    if message.chat.type not in ("group", "supergroup") or not message.from_user:
+        return False
+    chat_id = message.chat.id
+
+    # 开关：默认开；读法与 inspect_and_moderate_message 一致
+    async with get_db() as db:
+        sec = await db.fetchrow(
+            "SELECT * FROM group_moderation_settings WHERE group_id = ?", (chat_id,)
+        )
+    if not (sec and sec.get("admin_mention_mute")):
+        return False
+
+    # 仅发送者是管理员/群主时生效
+    if not await is_user_admin(bot, chat_id, message.from_user.id):
+        return False
+
+    text = message.text or message.caption or ""
+    if not text:
+        return False
+    match = ADMIN_MENTION_MUTE_REGEX.search(text)
+    if not match:
+        return False
+    entities = message.entities if message.text else message.caption_entities
+    if not entities:
+        return False
+
+    # 解析目标：text_mention 直接取 user.id；@username 按本群 group_members 不区分大小写查
+    target_user_id: Optional[int] = None
+    target_label = ""
+    for ent in entities:
+        if ent.type == "text_mention" and ent.user is not None:
+            target_user_id = ent.user.id
+            target_label = ent.user.username or ent.user.full_name
+            break
+        if ent.type == "mention":
+            username = _entity_text(text, ent).lstrip("@")
+            if not username:
+                continue
+            async with get_db() as db:
+                row = await db.fetchrow(
+                    "SELECT user_id, username FROM group_members "
+                    "WHERE group_id = ? AND LOWER(username) = LOWER(?)",
+                    (chat_id, username),
+                )
+            if row is None:
+                await message.reply(
+                    f"找不到 @{username}，让他先在群里说句话，或用面板按 ID 禁言"
+                )
+                return True
+            target_user_id = int(row["user_id"])
+            target_label = row.get("username") or username
+            break
+    if target_user_id is None:
+        return False
+
+    # 目标是管理员/群主：拒绝
+    if await is_user_admin(bot, chat_id, target_user_id):
+        await message.reply("不能禁言管理员")
+        return True
+
+    # 小时数：>8784 钳制为 8784，<1 按 1 算
+    hours = int(match.group(1))
+    clamped = False
+    if hours > MAX_ADMIN_MENTION_MUTE_HOURS:
+        hours = MAX_ADMIN_MENTION_MUTE_HOURS
+        clamped = True
+    elif hours < 1:
+        hours = 1
+
+    until_ts = int(datetime.now(timezone.utc).timestamp()) + hours * 3600
+    try:
+        await bot.restrict_chat_member(
+            chat_id,
+            target_user_id,
+            permissions=ChatPermissions(can_send_messages=False),
+            until_date=until_ts,
+        )
+    except Exception as exc:
+        logger.warning("管理员 @提及禁言失败 (target=%s): %s", target_user_id, exc)
+        await message.reply(f"禁言失败：{exc}")
+        return True
+
+    reply = f"已禁言 @{target_label} {hours} 小时"
+    if clamped:
+        reply += "（已按上限 8784 小时执行）"
+    await message.reply(reply)
+    await record_audit_log(
+        chat_id,
+        message.from_user.id,
+        message.from_user.full_name,
+        "admin_mention_mute",
+        f"管理员 {message.from_user.full_name} ({message.from_user.id}) "
+        f"通过 @提及禁言 @{target_label} ({target_user_id}) {hours} 小时",
+    )
+    return True
 
 
 # v4.6：@群外用户自动删除（内容规则，不计警告、不发告警）

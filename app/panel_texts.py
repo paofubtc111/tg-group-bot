@@ -193,6 +193,8 @@ DEFAULT_PANEL_TEXTS: dict[str, dict[str, str]] = {
     'ui.moderation.text13': {"text": "支持包含匹配、精确匹配与正则表达式，命中后秒删原消息并按阶梯处罚", "group_label": "安全防护"},
     'ui.moderation.text14': {"text": "自动删除 @群外用户的消息", "group_label": "安全防护"},
     'ui.moderation.text15': {"text": "⚠️ @用户名按 bot 已记录的群成员名单判断，没在群里说过话的成员可能被误删；@ 到的人带用户资料时按实际群成员身份判断", "group_label": "安全防护"},
+    'ui.moderation.text16': {"text": "管理员 @禁言快捷命令", "group_label": "安全防护"},
+    'ui.moderation.text17': {"text": "群里管理员发「@某人 禁言24」直接禁言那人 24 小时；超过 8784 小时按上限执行", "group_label": "安全防护"},
     'ui.moderation.btn02': {"text": "+ 批量导入敏感词", "group_label": "安全防护"},
     'ui.moderation.label01': {"text": "批量输入敏感词（每行一个或使用逗号分隔，默认采用包含匹配+撤回消息）：", "group_label": "安全防护"},
     'ui.moderation.ph01': {"text": "例如：\n加薇\n免费领币\nUSDT跑分", "group_label": "安全防护"},
@@ -317,10 +319,18 @@ DEFAULT_PANEL_TEXTS: dict[str, dict[str, str]] = {
     'ui.whitelist.btn01': {"text": "添加白名单", "group_label": "安全防护"},
     'ui.members.ph01': {"text": "搜索用户名 / 昵称 / 用户 ID...", "group_label": "数据运营"},
     'ui.members.label01': {"text": "禁言时长", "group_label": "数据运营"},
-    'ui.members.text01': {"text": "分钟", "group_label": "数据运营"},
+    'ui.members.text01': {"text": "小时", "group_label": "数据运营"},
     'ui.members.ph02': {"text": "按 ID 补录成员：输入用户 ID（如 123456789）", "group_label": "数据运营"},
     'ui.members.btn01': {"text": "补录该成员", "group_label": "数据运营"},
     'ui.members.text02': {"text": "只补录已在群里的沉默老成员（机器人不会自动知道他们）。不在群里、或输错 ID 会明确报错。", "group_label": "数据运营"},
+    'ui.members.restricted_muted_title': {"text": "🔇 禁言名单（{count} 人）", "group_label": "数据运营"},
+    'ui.members.restricted_banned_title': {"text": "🚫 封禁名单（{count} 人）", "group_label": "数据运营"},
+    'ui.members.restricted_empty_muted': {"text": "暂无被禁言的成员", "group_label": "数据运营"},
+    'ui.members.restricted_empty_banned': {"text": "暂无被封禁的成员", "group_label": "数据运营"},
+    'ui.members.restricted_search_ph': {"text": "搜索名字 / @用户名 / ID…", "group_label": "数据运营"},
+    'ui.members.restricted_permanent': {"text": "永久", "group_label": "数据运营"},
+    'ui.members.restricted_until_prefix': {"text": "解禁", "group_label": "数据运营"},
+    'ui.members.restricted_banned_label': {"text": "封禁", "group_label": "数据运营"},
     'common.btn10': {"text": "← 上一页", "group_label": "通用"},
     'common.btn11': {"text": "下一页 →", "group_label": "通用"},
     'ui.messages.btn01': {"text": "📥 导出 Excel", "group_label": "内容互动"},
@@ -641,3 +651,14 @@ _PLACEHOLDER_RE = re.compile(r"\{([A-Za-z0-9_]+)\}")
 def panel_text_placeholders(text: str) -> set[str]:
     """取文字里的 {xxx} 占位符集合。"""
     return set(_PLACEHOLDER_RE.findall(text or ""))
+
+
+# 安全改写 (v5.0)：种子默认值变更时，已入库的行不随种子覆盖——
+# ensure_default_panel_texts 只补缺失 key，从不改写已有行。所以种子里的
+# 新默认值只对新库/新 key 生效，老库里仍是旧值。
+# 下面这张表由 db 层在播种时执行：仅当库里现值仍等于旧默认值时才改写为
+# 新默认值；pao 自己改过的文字（现值 ≠ 旧默认值）绝不动。
+# 格式：key -> (旧默认值, 新默认值)
+PANEL_TEXT_SAFE_UPDATES: dict[str, tuple[str, str]] = {
+    'ui.members.text01': ("分钟", "小时"),
+}

@@ -551,6 +551,7 @@ _NEW_COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("lockdown_keywords", "allow_admin_trigger", "INTEGER DEFAULT 0"),
     ("group_moderation_settings", "moderate_admins", "INTEGER DEFAULT 0"),
     ("group_moderation_settings", "delete_external_mentions", "INTEGER DEFAULT 0"),
+    ("group_moderation_settings", "admin_mention_mute", "INTEGER DEFAULT 1"),
     ("ai_news_items", "summary", "TEXT DEFAULT ''"),
     ("ai_news_settings", "breaking_high_signal", "TEXT DEFAULT ''"),
     ("ai_news_settings", "breaking_models", "TEXT DEFAULT ''"),
@@ -656,8 +657,10 @@ async def _ensure_default_bot_settings() -> None:
 
 async def ensure_default_panel_texts() -> None:
     """确保面板全局文字目录按 DEFAULT_PANEL_TEXTS 播种 (SQLite / PG 共用)。
-    只补缺失的 key，不覆盖库里已改过的文字；新 key 随版本自动补齐。"""
-    from app.panel_texts import DEFAULT_PANEL_TEXTS
+    只补缺失的 key，不覆盖库里已改过的文字；新 key 随版本自动补齐。
+    另执行 PANEL_TEXT_SAFE_UPDATES 安全改写：种子默认值变更时，仅当库里
+    现值仍等于旧默认值才改写为新值；pao 自己改过的文字绝不动。"""
+    from app.panel_texts import DEFAULT_PANEL_TEXTS, PANEL_TEXT_SAFE_UPDATES
 
     async with get_db() as db:
         existing_rows = await db.fetch("SELECT key FROM panel_texts")
@@ -668,6 +671,11 @@ async def ensure_default_panel_texts() -> None:
                     "INSERT INTO panel_texts (key, text, group_label) VALUES (?, ?, ?)",
                     (key, item["text"], item["group_label"]),
                 )
+        for key, (old_value, new_value) in PANEL_TEXT_SAFE_UPDATES.items():
+            await db.execute(
+                "UPDATE panel_texts SET text = ? WHERE key = ? AND text = ?",
+                (new_value, key, old_value),
+            )
 
 
 async def _ensure_default_template() -> None:
@@ -824,6 +832,12 @@ async def ensure_group_initialized(
 # 全局 Ollama 隧道地址在 global_settings 里的 key。
 GLOBAL_OLLAMA_BASE_URL_KEY = "ollama_base_url"
 
+# v5.0: 已死的默认占位地址（Docker 旧默认值）。get_group_llm 判断"该群
+# 有没有自己配地址"时只能拿它比，不能拿 settings.OLLAMA_BASE_URL 比——
+# VPS 的 .env 里 OLLAMA_BASE_URL 是迁移时写进的真实隧道地址，拿它比会把
+# 库里留存的占位地址误判为"群自己配的地址"，导致 FoxAI/Ant.AI 走死地址。
+DEAD_DEFAULT_OLLAMA_URL = "http://host.docker.internal:11434"
+
 # 本地模型白名单初始种子（pao 2026-11-29 02:13 定）：只有这三个群能用
 # 本地聊天模型。种子只在表为空时写一次；表非空时绝不覆盖 pao 后来的增删。
 # 群 ID 具名常量：拥抱A i / FoxAI / Ant.AI。
@@ -932,7 +946,7 @@ async def get_group_llm(group_id: int) -> tuple:
         )
     model_name = (row.get("model_name") or "qwen2.5:7b").strip() if row else "qwen2.5:7b"
     own = (row.get("base_url") or "").strip() if row else ""
-    if own and own.rstrip("/") != settings.OLLAMA_BASE_URL.rstrip("/"):
+    if own and own.rstrip("/") != DEAD_DEFAULT_OLLAMA_URL.rstrip("/"):
         return own, model_name
     if await is_group_llm_allowed(group_id):
         glob = await get_global_ollama_base_url()

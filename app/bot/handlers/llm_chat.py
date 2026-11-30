@@ -22,6 +22,7 @@ from app.bot.handlers.group_features import (
 )
 from app.bot.handlers.moderation import (
     PANEL_OPEN_BUTTON_TEXT,
+    check_admin_mention_mute,
     get_bot_menu_settings,
     inspect_and_moderate_message,
     send_private_welcome,
@@ -260,6 +261,9 @@ async def group_message_pipeline(message: types.Message, bot: Bot) -> None:
     1. 话术关群关键词 (命中则锁群) —— 须在内容拦截之前：拦截对管理员豁免，
        若关键词同时命中敏感词/紧急模式，普通群员的消息会被拦截先删掉，
        管道直接返回，关群关键词永远走不到；管理员因豁免反而能锁群。
+    1.5 管理员 @提及禁言 (v5.0) —— 管理员发 "@某人 禁言 N 小时" 直接禁言，
+       命中则处理并结束，须在内容拦截之前（拦截对管理员豁免，管理员的消息
+       不会被拦截先删掉；且禁言指令本身不应触发敏感词/外链拦截）。
     2. 内容安全拦截与阶梯处罚 (moderation)
     3. 强制订阅检查 (未订阅频道者禁言并提示)
     3.5 群底部按钮 (广告) —— 须在关键词自动回复之前, 否则“广告”会被关键词回复吃掉
@@ -289,6 +293,10 @@ async def group_message_pipeline(message: types.Message, bot: Bot) -> None:
 
     # 第一步：话术关群关键词 (命中则锁群并结束；须在内容拦截之前)
     if is_group and await check_lockdown_keyword(message, bot):
+        return
+
+    # 第 1.5 步：管理员 @提及禁言 (v5.0；命中则处理并结束；须在内容拦截之前)
+    if is_group and await check_admin_mention_mute(message, bot):
         return
 
     # 第二步：群聊安全审计拦截

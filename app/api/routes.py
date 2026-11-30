@@ -1,3 +1,4 @@
+import asyncio
 import io
 import json
 import logging
@@ -25,6 +26,7 @@ from app.database.db import (
     DEFAULT_BOT_MENU_BUTTONS,
     DEFAULT_BOT_WELCOME_BUTTONS,
     DEFAULT_BOT_WELCOME_TEXT,
+    DEAD_DEFAULT_OLLAMA_URL,
     ensure_default_panel_texts,
     ensure_group_initialized,
     get_db,
@@ -120,7 +122,7 @@ class SensitiveRuleItem(BaseModel):
     punish_action: str = Field(
         default="delete_only", pattern="^(delete_only|mute|mute_permanent|kick|ban)$"
     )
-    mute_duration: int = Field(default=3600, ge=60, le=2592000)
+    mute_duration: int = Field(default=3600, ge=60, le=31622400)
 
 
 class ModerationConfigPayload(BaseModel):
@@ -134,6 +136,8 @@ class ModerationConfigPayload(BaseModel):
     moderate_admins: bool = False
     # v4.6: 自动删除 @群外用户的消息（默认关；只删消息，不计警告）
     delete_external_mentions: bool = False
+    # v5.0: 管理员在群里 @某人 + "禁言 N 小时" 直接禁言（默认开）
+    admin_mention_mute: bool = True
     rules: Optional[List[SensitiveRuleItem]] = None
     batch_keywords: Optional[List[str]] = None
 
@@ -196,7 +200,7 @@ class WhitelistPayload(BaseModel):
 
 class MemberActionPayload(BaseModel):
     action: str = Field(pattern="^(mute|unmute|kick|ban|unban)$")
-    duration: int = Field(default=3600, ge=60, le=2592000)  # 秒
+    duration: int = Field(default=3600, ge=60, le=31622400)  # 秒，Telegram 上限 31622400 秒（8784 小时）
 
 
 class BackfillMemberPayload(BaseModel):
@@ -1374,7 +1378,7 @@ async def api_save_moderation(
             UPDATE group_moderation_settings
             SET block_tg_links = ?, block_all_urls = ?, block_forwards = ?,
                 send_warning_msg = ?, warning_ttl = ?, max_warn_count = ?, warn_action = ?,
-                moderate_admins = ?, delete_external_mentions = ?
+                moderate_admins = ?, delete_external_mentions = ?, admin_mention_mute = ?
             WHERE group_id = ?
             """,
             (
@@ -1387,6 +1391,7 @@ async def api_save_moderation(
                 payload.warn_action,
                 int(payload.moderate_admins),
                 int(payload.delete_external_mentions),
+                int(payload.admin_mention_mute),
                 group_id,
             ),
         )
@@ -1467,7 +1472,7 @@ async def api_get_llm(
     # 默认值）与是否在本地模型白名单里。
     effective_base_url, _model = await get_group_llm(group_id)
     own = ((llm or {}).get("base_url") or "").strip()
-    if own and own.rstrip("/") != settings.OLLAMA_BASE_URL.rstrip("/"):
+    if own and own.rstrip("/") != DEAD_DEFAULT_OLLAMA_URL.rstrip("/"):
         base_url_source = "group"
     elif (await get_global_ollama_base_url()) and await is_group_llm_allowed(group_id):
         base_url_source = "global"
@@ -1952,7 +1957,7 @@ async def api_export_group_config(
             (group_id,),
         )
         moderation = await db.fetchrow(
-            "SELECT block_tg_links, block_all_urls, block_forwards, send_warning_msg, warning_ttl, max_warn_count, warn_action, moderate_admins, delete_external_mentions FROM group_moderation_settings WHERE group_id = ?",
+            "SELECT block_tg_links, block_all_urls, block_forwards, send_warning_msg, warning_ttl, max_warn_count, warn_action, moderate_admins, delete_external_mentions, admin_mention_mute FROM group_moderation_settings WHERE group_id = ?",
             (group_id,),
         )
         rules = await db.fetch(
@@ -2309,14 +2314,19 @@ async def api_member_action(
     action = payload.action
     try:
         if action == "mute":
-            until_ts = int(datetime.now(timezone.utc).timestamp()) + payload.duration
+            # v5.0：超上限钳制为 Telegram 最大禁言时长 31622400 秒（8784 小时），不是永久禁言
+            duration = min(payload.duration, 31622400)
+            until_ts = int(datetime.now(timezone.utc).timestamp()) + duration
             await bot.restrict_chat_member(
                 group_id,
                 user_id,
                 permissions=ChatPermissions(can_send_messages=False),
                 until_date=until_ts,
             )
-            label = f"禁言 {payload.duration // 60} 分钟"
+            if duration >= 3600:
+                label = f"禁言 {duration // 3600} 小时"
+            else:
+                label = f"禁言 {duration // 60} 分钟"
         elif action == "unmute":
             await bot.restrict_chat_member(
                 group_id, user_id, permissions=UNRESTRICTED_PERMISSIONS
@@ -2344,6 +2354,69 @@ async def api_member_action(
         f"管理员对用户 {user_id} 执行{label}",
     )
     return {"status": "ok", "action": action, "user_id": user_id}
+
+
+# v5.0：禁言 / 封禁名单（按 Telegram 实时状态判定）
+@api_router.get("/api/group/{group_id}/restricted")
+async def api_get_restricted(
+    group_id: int,
+    request: Request,
+    user: dict = Depends(get_current_user),
+) -> dict:
+    await require_group_admin(request, group_id, user)
+    bot = getattr(request.app.state, "bot", None)
+    if bot is None:
+        raise HTTPException(status_code=503, detail="Bot 未在线")
+
+    async with get_db() as db:
+        rows = await db.fetch(
+            "SELECT user_id, username, first_name FROM group_members WHERE group_id = ?",
+            (group_id,),
+        )
+
+    async def _fetch_member(row):
+        try:
+            member = await bot.get_chat_member(group_id, row["user_id"])
+        except Exception as exc:
+            logger.warning("查询成员状态失败 (user=%s): %s", row["user_id"], exc)
+            return None
+        return row, member
+
+    sem = asyncio.Semaphore(10)
+
+    async def _fetch_guarded(row):
+        async with sem:
+            return await _fetch_member(row)
+
+    results = await asyncio.gather(*(_fetch_guarded(r) for r in rows))
+
+    muted: list = []
+    banned: list = []
+    for item in results:
+        if item is None:
+            continue
+        row, member = item
+        if member.status == "restricted":
+            until_date = getattr(member, "until_date", None)
+            muted.append(
+                {
+                    "user_id": row["user_id"],
+                    "username": row.get("username") or "",
+                    "first_name": row.get("first_name") or "",
+                    "until_date": until_date.isoformat() if until_date else None,
+                    "is_permanent": until_date is None,
+                }
+            )
+        elif member.status == "kicked":
+            banned.append(
+                {
+                    "user_id": row["user_id"],
+                    "username": row.get("username") or "",
+                    "first_name": row.get("first_name") or "",
+                }
+            )
+        # status == "left"（ban 后 unban 移出的人）两边都不进
+    return {"muted": muted, "banned": banned}
 
 
 # ==================== 10. 群消息管理 ====================
