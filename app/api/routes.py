@@ -2870,6 +2870,17 @@ async def api_get_group_stats(
             (group_id,),
         )
 
+    # v5.1：成员总数改取 Telegram 实时人数；bot 不在线或调用失败时回落本地花名册
+    total_members = members_total["cnt"] if members_total else 0
+    bot = getattr(request.app.state, "bot", None)
+    if bot is not None:
+        try:
+            total_members = await bot.get_chat_member_count(group_id)
+        except Exception as exc:
+            logger.warning(
+                "获取群实时人数失败 (group=%s)，回落本地花名册: %s", group_id, exc
+            )
+
     # PG 里 date(...) 返回 date 对象, SQLite 返回字符串; 统一成 'YYYY-MM-DD'
     # 字符串再当字典键, 否则 d.isoformat() 查不到, 每天计数全是 0。
     day_counts = {}
@@ -2884,7 +2895,7 @@ async def api_get_group_stats(
     return {
         "daily": daily,
         "top_senders": top_rows,
-        "total_members": members_total["cnt"] if members_total else 0,
+        "total_members": total_members,
         "total_messages": total_msgs["cnt"] if total_msgs else 0,
         "deletions": deletions["cnt"] if deletions else 0,
         "verifications": verifications["cnt"] if verifications else 0,

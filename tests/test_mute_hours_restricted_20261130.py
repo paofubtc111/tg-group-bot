@@ -839,8 +839,9 @@ def test_llm_pipeline_order():
 
 
 def test_main_script_node_check():
-    """按行号抽取主 <script> 块（1675 行 <script> 至 6427 行 </script> 之间）
-    跑 node --check；不按 <script> 标签行匹配，避免把标签本身带进去误报。"""
+    """按行号抽取主 <script> 块（1687 行 <script> 至 6542 行 </script> 之间）
+    跑 node --check；不按 <script> 标签行匹配，避免把标签本身带进去误报。
+    行号随 v5.1 验证超时禁言抽屉加入而移动（v5.0 是 1675/6427）。"""
     html_path = os.path.join(os.path.dirname(__file__), "..",
                              "app/web/templates/index.html")
     with open(html_path, encoding="utf-8") as f:
@@ -850,10 +851,10 @@ def test_main_script_node_check():
     script_closes = [i for i, ln in enumerate(lines)
                      if ln.strip() == "</script>"]
     ok = True
-    ok &= check("主 <script> 块行号定位：最后一个 <script> 在 1675 行",
-                script_opens and script_opens[-1] + 1 == 1675)
-    ok &= check("主 </script> 在 6427 行",
-                script_closes and script_closes[-1] + 1 == 6427)
+    ok &= check("主 <script> 块行号定位：最后一个 <script> 在 1687 行",
+                script_opens and script_opens[-1] + 1 == 1687)
+    ok &= check("主 </script> 在 6542 行",
+                script_closes and script_closes[-1] + 1 == 6542)
     if not ok:
         return False
     js_path = "/tmp/test_mute_hours_main_script.js"

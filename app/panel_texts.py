@@ -325,6 +325,8 @@ DEFAULT_PANEL_TEXTS: dict[str, dict[str, str]] = {
     'ui.members.text02': {"text": "只补录已在群里的沉默老成员（机器人不会自动知道他们）。不在群里、或输错 ID 会明确报错。", "group_label": "数据运营"},
     'ui.members.restricted_muted_title': {"text": "🔇 禁言名单（{count} 人）", "group_label": "数据运营"},
     'ui.members.restricted_banned_title': {"text": "🚫 封禁名单（{count} 人）", "group_label": "数据运营"},
+    'ui.members.restricted_timeout_title': {"text": "⏰ 验证超时禁言（{count} 人）", "group_label": "数据运营"},
+    'ui.members.restricted_empty_timeout': {"text": "暂无验证超时被禁言的成员", "group_label": "数据运营"},
     'ui.members.restricted_empty_muted': {"text": "暂无被禁言的成员", "group_label": "数据运营"},
     'ui.members.restricted_empty_banned': {"text": "暂无被封禁的成员", "group_label": "数据运营"},
     'ui.members.restricted_search_ph': {"text": "搜索名字 / @用户名 / ID…", "group_label": "数据运营"},
