@@ -581,6 +581,15 @@ _NEW_TABLES: tuple[str, ...] = (
         message_count INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (group_id, day)
     )""",
+    """CREATE TABLE IF NOT EXISTS global_config_profiles (
+        profile_id TEXT PRIMARY KEY,
+        owner_user_id BIGINT NOT NULL,
+        profile_name TEXT NOT NULL,
+        config_json TEXT NOT NULL DEFAULT '{}',
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(owner_user_id, profile_name)
+    )""",
 )
 
 

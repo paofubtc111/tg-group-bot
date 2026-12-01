@@ -3,6 +3,7 @@ import io
 import json
 import logging
 import re
+import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -366,6 +367,18 @@ class GroupImportPayload(BaseModel):
     # 欢迎模板内容 (导出时带上; 导入时以副本形式新建并重映射 active_template_id)。
     # 只导设置不导模板内容的话, 导入到新库/新群后 active_template_id 会指向不存在的模板行。
     templates: Optional[List[TemplatePayload]] = None
+    # v5.5：导出/导入扩展到全部可搬分类（pao 2026-12-01 定 2.c）。
+    fortune: Optional[FortuneConfigPayload] = None
+    ai_news: Optional[AINewsConfigPayload] = None
+    force_subscribe: Optional[ForceSubscribePayload] = None
+    point_settings: Optional[PointSettingsPayload] = None
+    point_rules: Optional[List[PointRulePayload]] = None
+    dice: Optional[DiceSettingsPayload] = None
+    rotating_ads_settings: Optional[RotatingAdsSettingsPayload] = None
+    rotating_ads: Optional[List[RotatingAdPayload]] = None
+    bottom_buttons: Optional[List[BottomButtonPayload]] = None
+    misc: Optional[MiscSettingsPayload] = None
+    keyword_replies: Optional[List[KeywordReplyPayload]] = None
 
 
 # ==================== WebApp 首页与基础鉴权路由 ====================
@@ -1940,13 +1953,67 @@ async def api_get_audit_logs(
     return {"logs": logs}
 
 
-@api_router.get("/api/group/{group_id}/export")
-async def api_export_group_config(
-    group_id: int, request: Request, user: dict = Depends(get_current_user)
-) -> dict:
-    await require_group_admin(request, group_id, user)
-    await ensure_group_initialized(group_id)
+# ==================== 7b. 全局配置档案 (v5.5) ====================
+# 14 类可搬配置（pao 2026-12-01 定 2.c：全部能搬的都算上）：
+# captcha 入群验证、welcome 入群欢迎（含模板）、moderation 内容审核+敏感词、
+# llm 本地模型、emergency 应急设置、fortune 今日运势、ai_news AI 新闻、
+# force_subscribe 强制订阅、points 积分设置+规则、dice 骰子游戏、
+# rotating_ads 轮播广告（含条目）、bottom_buttons 底部按钮、misc 其他设置、
+# keyword_replies 关键词回复。
+# 不搬的：定时消息/抽奖/竞猜/兑换（活动内容不是配置）、白名单/黑名单/成员/
+# 积分余额（用户数据）、存档开关 store_chat_data（防误开别群存档）、邀请数据。
+GLOBAL_CONFIG_CATEGORIES: list[tuple[str, str]] = [
+    ("captcha", "入群验证"),
+    ("welcome", "入群欢迎（含模板）"),
+    ("moderation", "内容审核+敏感词"),
+    ("llm", "本地模型"),
+    ("emergency", "应急设置"),
+    ("fortune", "今日运势"),
+    ("ai_news", "AI 新闻"),
+    ("force_subscribe", "强制订阅"),
+    ("points", "积分设置+规则"),
+    ("dice", "骰子游戏"),
+    ("rotating_ads", "轮播广告"),
+    ("bottom_buttons", "底部按钮"),
+    ("misc", "其他设置"),
+    ("keyword_replies", "关键词回复"),
+]
+GLOBAL_CONFIG_CATEGORY_KEYS = {k for k, _ in GLOBAL_CONFIG_CATEGORIES}
+# 分类 -> 导出/导入 payload 里的键（welcome 连模板一起走）
+_GLOBAL_CONFIG_PAYLOAD_KEYS: dict[str, list[str]] = {
+    "captcha": ["captcha"],
+    "welcome": ["welcome", "templates"],
+    "moderation": ["moderation"],
+    "llm": ["llm"],
+    "emergency": ["emergency"],
+    "fortune": ["fortune"],
+    "ai_news": ["ai_news"],
+    "force_subscribe": ["force_subscribe"],
+    "points": ["point_settings", "point_rules"],
+    "dice": ["dice"],
+    "rotating_ads": ["rotating_ads_settings", "rotating_ads"],
+    "bottom_buttons": ["bottom_buttons"],
+    "misc": ["misc"],
+    "keyword_replies": ["keyword_replies"],
+}
 
+
+class GlobalConfigSavePayload(BaseModel):
+    group_id: int
+    profile_name: str = Field(min_length=1, max_length=30)
+
+
+class GlobalConfigApplyPayload(BaseModel):
+    profile_id: str = Field(min_length=1, max_length=64)
+    categories: Optional[List[str]] = None  # None 或 ["all"] = 全部；否则只应用所列分类
+
+
+class TemplateCopyPayload(BaseModel):
+    source_template_id: int
+
+
+async def _export_group_config_data(group_id: int, user_id: int) -> dict:
+    """导出某群全量可搬配置（v1.2：14 类）。导出与保存全局配置共用。"""
     async with get_db() as db:
         captcha = await db.fetchrow(
             "SELECT enabled, captcha_type, timeout, action_on_fail, auto_delete_prompt FROM group_captcha_settings WHERE group_id = ?",
@@ -1962,6 +2029,58 @@ async def api_export_group_config(
         )
         rules = await db.fetch(
             "SELECT pattern, match_type, punish_action, mute_duration FROM group_sensitive_rules WHERE group_id = ?",
+            (group_id,),
+        )
+        # v5.5 新增分类：单行设置取一行，多行列表取全表（导出时只取 payload 字段）。
+        fortune_row = await db.fetchrow(
+            "SELECT enabled, tiers_json FROM group_fortune_settings WHERE group_id = ?",
+            (group_id,),
+        )
+        fortune = None
+        if fortune_row:
+            try:
+                tiers = json.loads(fortune_row["tiers_json"] or "[]")
+            except (ValueError, TypeError):
+                tiers = []
+            fortune = {"enabled": bool(fortune_row["enabled"]), "tiers": tiers}
+        ai_news = await db.fetchrow(
+            "SELECT daily_enabled, daily_time, breaking_enabled, breaking_high_signal, breaking_models, breaking_events, max_breaking_per_day FROM ai_news_settings WHERE group_id = ?",
+            (group_id,),
+        )
+        force_subscribe = await db.fetchrow(
+            "SELECT enabled, channel, prompt_text FROM group_force_subscribe WHERE group_id = ?",
+            (group_id,),
+        )
+        point_settings = await db.fetchrow(
+            "SELECT alias, daily_max, decimals, auto_clear_inactive, signin_points, streak_bonus_points, enabled FROM point_settings WHERE group_id = ?",
+            (group_id,),
+        )
+        point_rules = await db.fetch(
+            "SELECT trigger_action, points, chance, enabled FROM point_rules WHERE group_id = ? ORDER BY rule_id",
+            (group_id,),
+        )
+        dice = await db.fetchrow(
+            "SELECT enabled, cost_per_round, payout_multiplier, house_cut_percent FROM dice_settings WHERE group_id = ?",
+            (group_id,),
+        )
+        rotating_ads_settings = await db.fetchrow(
+            "SELECT enabled, interval_minutes, display_seconds FROM rotating_ads_settings WHERE group_id = ?",
+            (group_id,),
+        )
+        rotating_ads = await db.fetch(
+            "SELECT image_url, link_url, text, enabled FROM rotating_ads WHERE group_id = ? ORDER BY id",
+            (group_id,),
+        )
+        bottom_buttons = await db.fetch(
+            "SELECT button_text, reply_text, enabled FROM bottom_buttons WHERE group_id = ? ORDER BY id",
+            (group_id,),
+        )
+        misc = await db.fetchrow(
+            "SELECT auto_delete_join, auto_delete_leave, auto_delete_pinned_notice, auto_delete_promotion, cancel_channel_pin, calculator, auto_check_u FROM group_misc_settings WHERE group_id = ?",
+            (group_id,),
+        )
+        keyword_replies = await db.fetch(
+            "SELECT keyword, match_type, reply_text, enabled FROM keyword_replies WHERE group_id = ? ORDER BY reply_id",
             (group_id,),
         )
         # 欢迎模板内容也要导出 (只导 active_template_id 的话, 导入到新库/新群后
@@ -1983,7 +2102,7 @@ async def api_export_group_config(
             seen_tpl_ids.add(t["template_id"])
             # 只导出设置者可见的模板：别人的模板不进导出文件，否则导入后
             # 会以副本形式落到别人手里，绕过隔离。
-            if not _template_visible_to(t, group_id, int(user["id"])):
+            if not _template_visible_to(t, group_id, user_id):
                 continue
             try:
                 buttons = json.loads(t.get("buttons_json") or "[]")
@@ -2012,7 +2131,7 @@ async def api_export_group_config(
         moderation["rules"] = rules
 
     return {
-        "version": "1.1",
+        "version": "1.2",
         "source_group_id": group_id,
         "captcha": captcha,
         "welcome": welcome,
@@ -2020,19 +2139,38 @@ async def api_export_group_config(
         "llm": llm,
         "emergency": emergency,
         "templates": templates,
+        "fortune": fortune,
+        "ai_news": ai_news,
+        "force_subscribe": force_subscribe,
+        "point_settings": point_settings,
+        "point_rules": point_rules,
+        "dice": dice,
+        "rotating_ads_settings": rotating_ads_settings,
+        "rotating_ads": rotating_ads,
+        "bottom_buttons": bottom_buttons,
+        "misc": misc,
+        "keyword_replies": keyword_replies,
     }
 
 
-@api_router.post("/api/group/{group_id}/import")
-async def api_import_group_config(
-    group_id: int,
-    payload: GroupImportPayload,
-    request: Request,
-    user: dict = Depends(get_current_user),
+@api_router.get("/api/group/{group_id}/export")
+async def api_export_group_config(
+    group_id: int, request: Request, user: dict = Depends(get_current_user)
 ) -> dict:
     await require_group_admin(request, group_id, user)
     await ensure_group_initialized(group_id)
+    return await _export_group_config_data(group_id, int(user["id"]))
 
+
+async def _apply_group_config_payload(
+    group_id: int,
+    payload: GroupImportPayload,
+    request: Request,
+    user: dict,
+) -> None:
+    """把一份导入 payload 应用到目标群。JSON 导入与应用全局配置共用。
+    列表类（积分规则/轮播广告/底部按钮/关键词回复）是全量覆盖：先清空目标群
+    再写入源群的条目；单行设置走各模块保存接口。"""
     # 欢迎模板先导入 (以副本形式新建, 不覆盖原模板行), 再把 welcome 的
     # active_template_id 重映射到新副本 ID, 否则欢迎设置会指向不存在的模板。
     if payload.templates:
@@ -2074,6 +2212,67 @@ async def api_import_group_config(
         await api_save_llm(group_id, payload.llm, request, user)
     if payload.emergency:
         await api_save_emergency(group_id, payload.emergency, request, user)
+    # v5.5 新增分类
+    if payload.fortune is not None:
+        await api_save_fortune(group_id, payload.fortune, request, user)
+    if payload.ai_news is not None:
+        await api_save_ai_news(group_id, payload.ai_news, request, user)
+    if payload.force_subscribe is not None:
+        await api_save_force_subscribe(group_id, payload.force_subscribe, request, user)
+    if payload.point_settings is not None:
+        await api_save_point_settings(group_id, payload.point_settings, request, user)
+    if payload.point_rules is not None:
+        async with get_db() as db:
+            await db.execute("DELETE FROM point_rules WHERE group_id = ?", (group_id,))
+            for r in payload.point_rules:
+                await db.execute(
+                    "INSERT INTO point_rules (group_id, trigger_action, points, chance, enabled) VALUES (?, ?, ?, ?, ?)",
+                    (group_id, r.trigger_action, r.points, r.chance, int(r.enabled)),
+                )
+    if payload.dice is not None:
+        await api_save_dice_settings(group_id, payload.dice, request, user)
+    if payload.rotating_ads_settings is not None:
+        await api_save_rotating_ads_settings(
+            group_id, payload.rotating_ads_settings, request, user
+        )
+    if payload.rotating_ads is not None:
+        async with get_db() as db:
+            await db.execute("DELETE FROM rotating_ads WHERE group_id = ?", (group_id,))
+            for a in payload.rotating_ads:
+                await db.execute(
+                    "INSERT INTO rotating_ads (group_id, image_url, link_url, text, enabled) VALUES (?, ?, ?, ?, ?)",
+                    (group_id, a.image_url or "", a.link_url or "", a.text or "", int(a.enabled)),
+                )
+    if payload.bottom_buttons is not None:
+        async with get_db() as db:
+            await db.execute("DELETE FROM bottom_buttons WHERE group_id = ?", (group_id,))
+            for b in payload.bottom_buttons:
+                await db.execute(
+                    "INSERT INTO bottom_buttons (group_id, button_text, reply_text, enabled) VALUES (?, ?, ?, ?)",
+                    (group_id, b.button_text, b.reply_text, int(b.enabled)),
+                )
+    if payload.misc is not None:
+        await api_save_misc_settings(group_id, payload.misc, request, user)
+    if payload.keyword_replies is not None:
+        async with get_db() as db:
+            await db.execute("DELETE FROM keyword_replies WHERE group_id = ?", (group_id,))
+            for k in payload.keyword_replies:
+                await db.execute(
+                    "INSERT INTO keyword_replies (group_id, keyword, match_type, reply_text, enabled) VALUES (?, ?, ?, ?, ?)",
+                    (group_id, k.keyword, k.match_type, k.reply_text, int(k.enabled)),
+                )
+
+
+@api_router.post("/api/group/{group_id}/import")
+async def api_import_group_config(
+    group_id: int,
+    payload: GroupImportPayload,
+    request: Request,
+    user: dict = Depends(get_current_user),
+) -> dict:
+    await require_group_admin(request, group_id, user)
+    await ensure_group_initialized(group_id)
+    await _apply_group_config_payload(group_id, payload, request, user)
 
     await record_audit_log(
         group_id,
@@ -2083,6 +2282,230 @@ async def api_import_group_config(
         "通过 JSON 导入并覆盖群组全量配置",
     )
     return {"status": "ok"}
+
+
+# ==================== 7c. 全局配置档案接口 (v5.5) ====================
+# 档案只归保存者本人（owner_user_id）；别人看不到、用不了、删不掉。
+# 新群从不自动套用（pao 2026-12-01 定 4.a）；从来没用过宙斯的人没有档案，
+# 列表就是空的，不会干扰。主号/小号在系统里是两个 id，档案各归各。
+
+
+@api_router.get("/api/global-configs")
+async def api_list_global_configs(
+    user: dict = Depends(get_current_user),
+) -> dict:
+    uid = int(user["id"])
+    async with get_db() as db:
+        rows = await db.fetch(
+            "SELECT profile_id, profile_name, config_json, created_at, updated_at"
+            " FROM global_config_profiles WHERE owner_user_id = ?"
+            " ORDER BY updated_at DESC",
+            (uid,),
+        )
+    profiles = []
+    for r in rows:
+        try:
+            cfg = json.loads(r.get("config_json") or "{}")
+        except (ValueError, TypeError):
+            cfg = {}
+        cats = sorted(
+            {c for c, keys in _GLOBAL_CONFIG_PAYLOAD_KEYS.items()
+             if any(k in cfg and cfg[k] is not None for k in keys)}
+        )
+        profiles.append(
+            {
+                "profile_id": r["profile_id"],
+                "profile_name": r["profile_name"],
+                "categories": cats,
+                "created_at": r.get("created_at"),
+                "updated_at": r.get("updated_at"),
+            }
+        )
+    return {"profiles": profiles}
+
+
+@api_router.post("/api/global-configs")
+async def api_save_global_config(
+    payload: GlobalConfigSavePayload,
+    request: Request,
+    user: dict = Depends(get_current_user),
+) -> dict:
+    await require_group_admin(request, payload.group_id, user)
+    await ensure_group_initialized(payload.group_id)
+    uid = int(user["id"])
+    name = payload.profile_name.strip()
+    data = await _export_group_config_data(payload.group_id, uid)
+    config_json = json.dumps(data, ensure_ascii=False)
+    async with get_db() as db:
+        existing = await db.fetchrow(
+            "SELECT profile_id FROM global_config_profiles"
+            " WHERE owner_user_id = ? AND profile_name = ?",
+            (uid, name),
+        )
+        if existing:
+            await db.execute(
+                "UPDATE global_config_profiles SET config_json = ?,"
+                " updated_at = CURRENT_TIMESTAMP WHERE profile_id = ?",
+                (config_json, existing["profile_id"]),
+            )
+            pid = existing["profile_id"]
+        else:
+            pid = uuid.uuid4().hex[:16]
+            await db.execute(
+                "INSERT INTO global_config_profiles"
+                " (profile_id, owner_user_id, profile_name, config_json)"
+                " VALUES (?, ?, ?, ?)",
+                (pid, uid, name, config_json),
+            )
+    await record_audit_log(
+        payload.group_id,
+        uid,
+        user.get("first_name") or "Admin",
+        "save_global_config",
+        f"保存全局配置: {name} (ID={pid})",
+    )
+    return {"status": "ok", "profile_id": pid, "profile_name": name}
+
+
+@api_router.delete("/api/global-configs/{profile_id}")
+async def api_delete_global_config(
+    profile_id: str, user: dict = Depends(get_current_user)
+) -> dict:
+    uid = int(user["id"])
+    async with get_db() as db:
+        row = await db.fetchrow(
+            "SELECT profile_id, profile_name FROM global_config_profiles"
+            " WHERE profile_id = ? AND owner_user_id = ?",
+            (profile_id, uid),
+        )
+        if not row:
+            raise HTTPException(status_code=404, detail="全局配置不存在")
+        await db.execute(
+            "DELETE FROM global_config_profiles WHERE profile_id = ?",
+            (profile_id,),
+        )
+    return {"status": "ok", "profile_name": row["profile_name"]}
+
+
+@api_router.post("/api/group/{group_id}/apply-global-config")
+async def api_apply_global_config(
+    group_id: int,
+    payload: GlobalConfigApplyPayload,
+    request: Request,
+    user: dict = Depends(get_current_user),
+) -> dict:
+    await require_group_admin(request, group_id, user)
+    await ensure_group_initialized(group_id)
+    uid = int(user["id"])
+    cats = payload.categories
+    if cats is None or cats == ["all"]:
+        selected = set(GLOBAL_CONFIG_CATEGORY_KEYS)
+    else:
+        selected = {c for c in cats if c in GLOBAL_CONFIG_CATEGORY_KEYS}
+    if not selected:
+        raise HTTPException(status_code=400, detail="请至少勾选一个分类")
+    async with get_db() as db:
+        row = await db.fetchrow(
+            "SELECT profile_id, profile_name, config_json FROM global_config_profiles"
+            " WHERE profile_id = ? AND owner_user_id = ?",
+            (payload.profile_id, uid),
+        )
+    if not row:
+        raise HTTPException(status_code=404, detail="全局配置不存在")
+    try:
+        stored = json.loads(row["config_json"] or "{}")
+    except (ValueError, TypeError):
+        stored = {}
+    keep_keys: set[str] = set()
+    for c in selected:
+        keep_keys.update(_GLOBAL_CONFIG_PAYLOAD_KEYS[c])
+    filtered = {k: v for k, v in stored.items() if k in keep_keys}
+    import_payload = GroupImportPayload(**filtered)
+    await _apply_group_config_payload(group_id, import_payload, request, user)
+    await record_audit_log(
+        group_id,
+        uid,
+        user.get("first_name") or "Admin",
+        "apply_global_config",
+        f"应用全局配置: {row['profile_name']}（{len(selected)} 类）",
+    )
+    return {"status": "ok", "profile_name": row["profile_name"],
+            "applied_categories": sorted(selected)}
+
+
+@api_router.get("/api/my-templates")
+async def api_list_my_templates(
+    user: dict = Depends(get_current_user),
+) -> dict:
+    """我（owner_user_id = 我）在所有群的模板，带群名；供“从其他群复制”用。
+    全局模板（group_id 为 NULL）本来全群可见，不用复制，不列在这里。"""
+    uid = int(user["id"])
+    async with get_db() as db:
+        rows = await db.fetch(
+            "SELECT t.template_id, t.group_id, g.group_title, t.template_name,"
+            " t.media_type, t.media_source, t.content, t.buttons_json, t.created_at"
+            " FROM message_templates t"
+            " LEFT JOIN group_settings g ON g.group_id = t.group_id"
+            " WHERE t.owner_user_id = ? AND t.group_id IS NOT NULL"
+            " ORDER BY t.created_at DESC",
+            (uid,),
+        )
+    templates = []
+    for r in rows:
+        try:
+            buttons = json.loads(r.get("buttons_json") or "[]")
+        except (ValueError, TypeError):
+            buttons = []
+        templates.append(
+            {
+                "template_id": r["template_id"],
+                "group_id": r["group_id"],
+                "group_title": r.get("group_title") or str(r["group_id"]),
+                "template_name": r["template_name"],
+                "media_type": r.get("media_type") or "none",
+                "content": r["content"],
+                "buttons": buttons,
+            }
+        )
+    return {"templates": templates}
+
+
+@api_router.post("/api/group/{group_id}/templates/copy")
+async def api_copy_template(
+    group_id: int,
+    payload: TemplateCopyPayload,
+    request: Request,
+    user: dict = Depends(get_current_user),
+) -> dict:
+    """把我的一份模板复制到当前群：新行、独立改，不动原件（pao 2026-12-01 定 1.b）。"""
+    await require_group_admin(request, group_id, user)
+    await ensure_group_initialized(group_id)
+    uid = int(user["id"])
+    async with get_db() as db:
+        src = await db.fetchrow(
+            "SELECT template_id, group_id, owner_user_id, template_name, media_type,"
+            " media_source, content, buttons_json FROM message_templates"
+            " WHERE template_id = ?",
+            (payload.source_template_id,),
+        )
+    if not src:
+        raise HTTPException(status_code=404, detail="模板不存在")
+    if src["owner_user_id"] != uid and src["group_id"] is not None:
+        raise HTTPException(status_code=403, detail="只能复制自己的模板")
+    try:
+        buttons = json.loads(src.get("buttons_json") or "[]")
+    except (ValueError, TypeError):
+        buttons = []
+    copied = TemplatePayload(
+        template_id=None,
+        template_name=src["template_name"],
+        media_type=src["media_type"] or "none",
+        media_source=src["media_source"] or "",
+        content=src["content"],
+        buttons=buttons,
+    )
+    saved = await api_save_template(group_id, copied, request, user)
+    return {"status": "ok", "template": saved.get("template")}
 
 
 # ==================== 8. 广告白名单用户 ====================

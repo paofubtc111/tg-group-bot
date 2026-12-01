@@ -41,6 +41,18 @@ CREATE TABLE IF NOT EXISTS message_templates (
     FOREIGN KEY(group_id) REFERENCES group_settings(group_id) ON DELETE CASCADE
 );
 
+-- 2b. 全局配置档案表 (v5.5：管理员把某群配置存成一份全局配置，只归保存者本人；
+--    profile_id 用 Python 生成的 hex 文本主键，两端数据库都不用序列)
+CREATE TABLE IF NOT EXISTS global_config_profiles (
+    profile_id TEXT PRIMARY KEY,
+    owner_user_id INTEGER NOT NULL,
+    profile_name TEXT NOT NULL,
+    config_json TEXT NOT NULL DEFAULT '{}',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(owner_user_id, profile_name)
+);
+
 -- 3. 入群验证配置表
 CREATE TABLE IF NOT EXISTS group_captcha_settings (
     group_id INTEGER PRIMARY KEY,
