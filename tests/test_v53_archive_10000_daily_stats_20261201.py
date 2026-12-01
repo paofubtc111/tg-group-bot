@@ -243,6 +243,33 @@ async def test_stats_reads_counter():
     return ok
 
 
+async def test_counter_failure_does_not_block_archive():
+    """v5.4 回归：计数 upsert 失败（表缺失/列歧义）绝不能拖垮归档。
+
+    线上事故：v5.3 的 DO UPDATE 写 `SET message_count = message_count + 1`，
+    PG 报 column reference "message_count" is ambiguous，SQLite 不报错，
+    本地测试没抓住；又因计数在归档前面同一个 try 里，部署后 21:30 起的
+    消息既没存档也没计数。修法：列名带表名前缀 + 计数单独 try。
+    """
+    await fresh_db()
+    ok = True
+    with open(os.path.join(os.path.dirname(__file__), "..",
+                           "app/bot/handlers/group_features.py"),
+              encoding="utf-8") as f:
+        gf_src = f.read()
+    ok &= check("计数 upsert 列名带表名前缀（PG 不歧义）",
+                "group_daily_message_counts.message_count + 1" in gf_src)
+    ok &= check("计数有单独 try，失败只记 warning 不抛",
+                "日统计计数失败" in gf_src)
+    # 计数表整个缺失 → 模拟计数失败，归档必须照常写
+    async with get_db() as db:
+        await db.execute("DROP TABLE group_daily_message_counts")
+    await log_group_message(OTHER_GROUP, 20001, _user(BOB, "bob"), "计数坏了也要存")
+    ok &= check("计数表缺失时归档照常写 1 条",
+                await _archive_count(OTHER_GROUP) == 1)
+    return ok
+
+
 def test_panel_text_and_source():
     html_path = os.path.join(os.path.dirname(__file__), "..",
                              "app/web/templates/index.html")
@@ -310,6 +337,7 @@ async def main():
     results.append(await test_wipe_at_10000())
     results.append(await test_backfill())
     results.append(await test_stats_reads_counter())
+    results.append(await test_counter_failure_does_not_block_archive())
     results.append(test_panel_text_and_source())
     results.append(test_main_script_node_check())
     total = sum(1 for r in results if r)

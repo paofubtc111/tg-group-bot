@@ -132,17 +132,25 @@ async def log_group_message(
             if not setting or not setting.get("store_chat_data"):
                 return
             # v5.3：先计日统计（与归档同门：存档开关关时不计）。
+            # v5.4：计数与归档分开 try——计数失败绝不能拖垮归档；且
+            # DO UPDATE 里列名必须带表名前缀，PG 否则报
+            # column reference "message_count" is ambiguous（SQLite 不报错，
+            # 本地测试没抓住，线上 21:30–21:48 的消息因此既没存档也没计数）。
             today_cst = datetime.now(CST).date().isoformat()
-            await db.execute(
-                """
-                INSERT INTO group_daily_message_counts
-                    (group_id, day, message_count)
-                VALUES (?, ?, 1)
-                ON CONFLICT(group_id, day) DO UPDATE
-                    SET message_count = message_count + 1
-                """,
-                (chat_id, today_cst),
-            )
+            try:
+                await db.execute(
+                    """
+                    INSERT INTO group_daily_message_counts
+                        (group_id, day, message_count)
+                    VALUES (?, ?, 1)
+                    ON CONFLICT(group_id, day) DO UPDATE
+                        SET message_count =
+                            group_daily_message_counts.message_count + 1
+                    """,
+                    (chat_id, today_cst),
+                )
+            except Exception as exc:
+                logger.warning("日统计计数失败 (group=%s): %s", chat_id, exc)
             # v5.3：存满 1 万条先整群清空，再存新消息（新周期从这条开始）。
             row = await db.fetchrow(
                 "SELECT COUNT(*) AS cnt FROM group_messages WHERE group_id = ?",
