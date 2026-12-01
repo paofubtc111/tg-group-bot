@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Dict, Tuple
 
 from aiogram import Bot, F, Router
+from aiogram.dispatcher.event.bases import SkipHandler
 from aiogram.filters import ChatMemberUpdatedFilter, IS_NOT_MEMBER, IS_MEMBER
 from aiogram.types import (
     CallbackQuery,
@@ -426,6 +427,15 @@ async def on_new_chat_members_message(message: Message, bot: Bot) -> None:
             await handle_new_member_join(
                 bot, message.chat.id, message.chat.title or "", member
             )
+
+    # 必须放行：aiogram 3.31 的事件分发是“第一个匹配的 handler 处理完即停”
+    #（TelegramEventObserver.trigger 明文写着 stops propagation on first match，
+    # 只有 raise SkipHandler 才能继续往下传）。本 router 在 setup_bot_routers
+    # 里排在 group_features 之前；若不放行，group_features.on_join_service_message
+    # 永远跑不到，“自动删除进群消息”开关就是死的——2026-12-02 实查：FoxAI 库里
+    # auto_delete_join=1，但进群消息照样留在群里。放行不影响上面已做的验证流程，
+    # 下游只有删服务消息的 handler 会匹配到这条事件（LLM 管道只认 text/caption）。
+    raise SkipHandler()
 
 
 async def _complete_captcha_pass(
