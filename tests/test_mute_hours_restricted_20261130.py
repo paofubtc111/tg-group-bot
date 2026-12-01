@@ -689,9 +689,13 @@ async def test_get_group_llm_fallback():
 
 async def test_panel_text_safe_updates():
     ok = True
-    ok &= check("PANEL_TEXT_SAFE_UPDATES 只有 ui.members.text01 一条",
+    # v5.3 起有两条（v5.0 的 ui.members.text01 + v5.3 的 view.messages.subtitle）；
+    # 之前断言只剩一条是 v5.3 没同步测试，2026-12-01 在此修正。
+    ok &= check("PANEL_TEXT_SAFE_UPDATES 有 ui.members.text01 与 view.messages.subtitle 两条",
                 PANEL_TEXT_SAFE_UPDATES
-                == {'ui.members.text01': ("分钟", "小时")})
+                == {'ui.members.text01': ("分钟", "小时"),
+                    'view.messages.subtitle': ("最近群消息归档（每群保留最新 500 条），可搜索、一键撤回、导出 Excel",
+                                               "最近群消息归档（每群最多 1 万条，存满自动清空重存），可搜索、一键撤回、导出 Excel")})
     await fresh_db()
     async with get_db() as db:
         row = await db.fetchrow(
@@ -851,7 +855,7 @@ def test_llm_pipeline_order():
 
 
 def test_main_script_node_check():
-    """按行号抽取主 <script> 块（1697 行 <script> 至 6600 行 </script> 之间）
+    """按行号抽取主 <script> 块（1729 行 <script> 至 6803 行 </script> 之间，v5.5 前端新增后移位）
     跑 node --check；不按 <script> 标签行匹配，避免把标签本身带进去误报。
     行号随 v5.2 成员列表抽屉加入而移动（v5.1 是 1687/6542，v5.0 是 1675/6427）。"""
     html_path = os.path.join(os.path.dirname(__file__), "..",
@@ -863,10 +867,10 @@ def test_main_script_node_check():
     script_closes = [i for i, ln in enumerate(lines)
                      if ln.strip() == "</script>"]
     ok = True
-    ok &= check("主 <script> 块行号定位：最后一个 <script> 在 1697 行",
-                script_opens and script_opens[-1] + 1 == 1697)
-    ok &= check("主 </script> 在 6600 行",
-                script_closes and script_closes[-1] + 1 == 6600)
+    ok &= check("主 <script> 块行号定位：最后一个 <script> 在 1729 行",
+                script_opens and script_opens[-1] + 1 == 1729)
+    ok &= check("主 </script> 在 6803 行",
+                script_closes and script_closes[-1] + 1 == 6803)
     if not ok:
         return False
     js_path = "/tmp/test_mute_hours_main_script.js"
