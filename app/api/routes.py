@@ -2586,7 +2586,7 @@ async def api_get_group_messages(
     }
 
 
-# 导出群消息为 Excel：最多 20000 条（存档本身每群最多保留 500 条，正常到不了上限）。
+# 导出群消息为 Excel：最多 20000 条（存档本身每群最多 1 万条，存满清空重存，正常到不了上限）。
 # 时间按北京时间写进 Excel 日期列；支持 ?q= 搜索过滤，导出的是当前筛出来的那些。
 MESSAGES_EXPORT_LIMIT = 20000
 
@@ -2963,15 +2963,16 @@ async def api_get_group_stats(
     days = [today_cst - timedelta(days=i) for i in range(6, -1, -1)]
 
     async with get_db() as db:
+        # v5.3：每日统计改读 group_daily_message_counts（归档清空重存不影响它）。
         daily_rows = await db.fetch(
             """
-            SELECT date(created_at, '+8 hours') AS day, COUNT(*) AS cnt
-            FROM group_messages
+            SELECT day, message_count AS cnt
+            FROM group_daily_message_counts
             WHERE group_id = ?
-              AND date(created_at, '+8 hours') >= date('now', '+8 hours', '-6 days')
-            GROUP BY day ORDER BY day
+              AND day >= ?
+            ORDER BY day
             """,
-            (group_id,),
+            (group_id, (today_cst - timedelta(days=6)).isoformat()),
         )
         top_rows = await db.fetch(
             """

@@ -134,7 +134,7 @@ DEFAULT_PANEL_TEXTS: dict[str, dict[str, str]] = {
     'view.members.title': {"text": "👥 群成员管理", "group_label": "数据运营"},
     'view.members.subtitle': {"text": "按发言量排序，管理员标记实时取自 Telegram，可直接禁言 / 移出 / 封禁", "group_label": "数据运营"},
     'view.messages.title': {"text": "💬 群消息管理", "group_label": "内容互动"},
-    'view.messages.subtitle': {"text": "最近群消息归档（每群保留最新 500 条），可搜索、一键撤回、导出 Excel", "group_label": "内容互动"},
+    'view.messages.subtitle': {"text": "最近群消息归档（每群最多 1 万条，存满自动清空重存），可搜索、一键撤回、导出 Excel", "group_label": "内容互动"},
     'view.keywords.title': {"text": "💡 关键词自动回复", "group_label": "内容互动"},
     'view.keywords.subtitle': {"text": "命中关键词时机器人自动回复指定内容，优先级高于 Ollama AI 对话", "group_label": "内容互动"},
     'view.scheduled.title': {"text": "⏰ 定时发送", "group_label": "内容互动"},
@@ -668,4 +668,7 @@ def panel_text_placeholders(text: str) -> set[str]:
 # 格式：key -> (旧默认值, 新默认值)
 PANEL_TEXT_SAFE_UPDATES: dict[str, tuple[str, str]] = {
     'ui.members.text01': ("分钟", "小时"),
+    # v5.3：存档上限 500 → 1 万条（存满清空重存）
+    'view.messages.subtitle': ("最近群消息归档（每群保留最新 500 条），可搜索、一键撤回、导出 Excel",
+                               "最近群消息归档（每群最多 1 万条，存满自动清空重存），可搜索、一键撤回、导出 Excel"),
 }

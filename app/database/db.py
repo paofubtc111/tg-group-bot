@@ -575,6 +575,12 @@ _NEW_TABLES: tuple[str, ...] = (
         group_id BIGINT PRIMARY KEY,
         added_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     )""",
+    """CREATE TABLE IF NOT EXISTS group_daily_message_counts (
+        group_id BIGINT NOT NULL,
+        day TEXT NOT NULL,
+        message_count INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (group_id, day)
+    )""",
 )
 
 
@@ -595,6 +601,24 @@ async def _migrate_sqlite_columns(conn: aiosqlite.Connection) -> None:
             await conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
     for ddl in _NEW_TABLES:
         await conn.execute(ddl)
+    # v5.3 回填：v5.3 之前归档的消息没有逐条计数，把存档里已有的按天汇总
+    # 进计数表；已有计数行的天跳过（ON CONFLICT DO NOTHING），幂等。
+    # 两张表缺一张就跳过（旧库人工建的最小结构可能缺表，见本函数 docstring）。
+    cur = await conn.execute(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'"
+        " AND name IN ('group_messages', 'group_daily_message_counts')"
+    )
+    _tables_row = await cur.fetchone()
+    if _tables_row and _tables_row[0] == 2:
+        await conn.execute(
+            """
+            INSERT INTO group_daily_message_counts (group_id, day, message_count)
+            SELECT group_id, date(created_at, '+8 hours'), COUNT(*)
+            FROM group_messages
+            GROUP BY group_id, date(created_at, '+8 hours')
+            ON CONFLICT(group_id, day) DO NOTHING
+            """
+        )
     await conn.commit()
 
 
@@ -604,6 +628,24 @@ async def _migrate_pg_columns(conn: "asyncpg.Connection") -> None:
         await conn.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} {ddl}")
     for ddl in _NEW_TABLES:
         await conn.execute(ddl)
+    # v5.3 回填（PG 方言）：与 SQLite 版同一语义，day 取 Asia/Shanghai 日期。
+    # 两张表缺一张就跳过（旧库人工建的最小结构可能缺表）。
+    _tables_row = await conn.fetchrow(
+        "SELECT COUNT(*) AS cnt FROM information_schema.tables"
+        " WHERE table_schema = 'public'"
+        " AND table_name IN ('group_messages', 'group_daily_message_counts')"
+    )
+    if _tables_row and _tables_row["cnt"] == 2:
+        await conn.execute(
+            """
+            INSERT INTO group_daily_message_counts (group_id, day, message_count)
+            SELECT group_id, (created_at AT TIME ZONE 'Asia/Shanghai')::date::text,
+                   COUNT(*)
+            FROM group_messages
+            GROUP BY group_id, (created_at AT TIME ZONE 'Asia/Shanghai')::date
+            ON CONFLICT(group_id, day) DO NOTHING
+            """
+        )
 
 
 # v4.1 机器人私聊欢迎语 / 底部菜单默认内容（与 moderation.py 旧写死文案一致）

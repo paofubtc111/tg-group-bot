@@ -106,15 +106,20 @@ async def track_member_seen(chat_id: int, user: types.User) -> None:
 
 # ==================== 群消息归档 ====================
 
+# v5.3：每群存档上限 1 万条；存满整群清空重存（不是保留最新 1 万条）。
+ARCHIVE_MAX_PER_GROUP = 10000
+
 
 async def log_group_message(
     chat_id: int, message_id: int, user: types.User, text: str
 ) -> None:
-    """归档群文本消息, 每群仅保留最新 500 条。
+    """归档群文本消息, 每群最多 1 万条；存满整群清空后重存。
 
     v2.2 起受 group_settings.store_chat_data 开关控制: 该群未开启储存
-    (含查不到群行) 时直接跳过, 不写 group_messages。成员档案与发言
-    计数 (track_member_message) 不受此开关影响。
+    (含查不到群行) 时直接跳过, 不写 group_messages、不计日统计。
+    成员档案与发言计数 (track_member_message) 不受此开关影响。
+    v5.3：每日统计改读 group_daily_message_counts，每归档一条就 +1，
+    归档清空重存不影响它。
     """
     if user is None:
         return
@@ -126,6 +131,28 @@ async def log_group_message(
             )
             if not setting or not setting.get("store_chat_data"):
                 return
+            # v5.3：先计日统计（与归档同门：存档开关关时不计）。
+            today_cst = datetime.now(CST).date().isoformat()
+            await db.execute(
+                """
+                INSERT INTO group_daily_message_counts
+                    (group_id, day, message_count)
+                VALUES (?, ?, 1)
+                ON CONFLICT(group_id, day) DO UPDATE
+                    SET message_count = message_count + 1
+                """,
+                (chat_id, today_cst),
+            )
+            # v5.3：存满 1 万条先整群清空，再存新消息（新周期从这条开始）。
+            row = await db.fetchrow(
+                "SELECT COUNT(*) AS cnt FROM group_messages WHERE group_id = ?",
+                (chat_id,),
+            )
+            if row and row["cnt"] >= ARCHIVE_MAX_PER_GROUP:
+                await db.execute(
+                    "DELETE FROM group_messages WHERE group_id = ?",
+                    (chat_id,),
+                )
             await db.execute(
                 """
                 INSERT INTO group_messages (group_id, message_id, user_id, username, text)
@@ -138,15 +165,6 @@ async def log_group_message(
                     user.username or user.first_name or "",
                     (text or "")[:2000],
                 ),
-            )
-            await db.execute(
-                """
-                DELETE FROM group_messages
-                WHERE group_id = ? AND id NOT IN (
-                    SELECT id FROM group_messages WHERE group_id = ? ORDER BY id DESC LIMIT 500
-                )
-                """,
-                (chat_id, chat_id),
             )
     except Exception as exc:
         logger.warning("归档群消息失败 (group=%s, msg=%s): %s", chat_id, message_id, exc)
