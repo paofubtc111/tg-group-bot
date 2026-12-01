@@ -4995,6 +4995,23 @@ async def api_get_dashboard(
             """,
             (group_id,),
         )
+        # v5.7：昨日进群（昨天 CST 那一天）与 7 天进群（今天起往前 7 天，含今天）；
+        # 与 joins_today 同源（group_members.joined_at 的 CST 日期），SQLite 方言
+        # 写法，PG 翻译层已支持 date('now', '+8 hours', '-N days') 形状。
+        joins_yesterday = await db.fetchrow(
+            """
+            SELECT COUNT(*) AS cnt FROM group_members
+            WHERE group_id = ? AND date(joined_at, '+8 hours') = date('now', '+8 hours', '-1 day')
+            """,
+            (group_id,),
+        )
+        joins_7d = await db.fetchrow(
+            """
+            SELECT COUNT(*) AS cnt FROM group_members
+            WHERE group_id = ? AND date(joined_at, '+8 hours') >= date('now', '+8 hours', '-6 days')
+            """,
+            (group_id,),
+        )
         leaves = await db.fetchrow(
             """
             SELECT COUNT(*) AS cnt FROM admin_audit_logs
@@ -5032,6 +5049,8 @@ async def api_get_dashboard(
     return {
         "messages_today": today["cnt"] if today else 0,
         "joins_today": joins["cnt"] if joins else 0,
+        "joins_yesterday": joins_yesterday["cnt"] if joins_yesterday else 0,
+        "joins_7d": joins_7d["cnt"] if joins_7d else 0,
         "leaves_today": leaves["cnt"] if leaves else 0,
         "kicks_today": kicks["cnt"] if kicks else 0,
         "signins_today": signins["cnt"] if signins else 0,

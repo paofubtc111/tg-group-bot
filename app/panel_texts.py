@@ -378,6 +378,8 @@ DEFAULT_PANEL_TEXTS: dict[str, dict[str, str]] = {
     'ui.stats.text08': {"text": "今日踢出", "group_label": "数据运营"},
     'ui.stats.text09': {"text": "今日签到", "group_label": "数据运营"},
     'ui.stats.text10': {"text": "今日验证", "group_label": "数据运营"},
+    'ui.stats.text11': {"text": "昨日进群", "group_label": "数据运营"},
+    'ui.stats.text12': {"text": "7天进群", "group_label": "数据运营"},
     'ui.stats.h302': {"text": "近 7 日消息量", "group_label": "数据运营"},
     'ui.stats.h303': {"text": "🏆 活跃发言者 TOP 5", "group_label": "数据运营"},
     'ui.stats.storage_off_hint': {"text": "本群消息存档已关闭，消息统计不可用", "group_label": "数据运营"},

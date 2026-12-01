@@ -16,7 +16,7 @@
    total_messages 只数归档现存条数；TOP 5 仍从归档数（清空后重置，
    与 pao 定的一致：只有每日统计不受清理影响）；
 5. 面板文字：view.messages.subtitle 新文案种子与内嵌字典一致，
-   key 总数 652（v5.5 新增 18 个全局配置/复制模板 key）；旧 "LIMIT 500" 剪枝代码已删；
+   key 总数 654（v5.5 新增 18 个全局配置/复制模板 key，v5.7 新增 2 个统计 key）；旧 "LIMIT 500" 剪枝代码已删；
 6. 面板主 <script> 块行号（1729/6803，v5.5 前端新增全局配置/复制模板后移位），node --check 通过。
 """
 import asyncio
@@ -286,7 +286,7 @@ def test_panel_text_and_source():
                 == new_sub)
     ok &= check("subtitle 内嵌字典值与种子一致",
                 f'"view.messages.subtitle": "{new_sub}"' in html)
-    ok &= check("key 总数 652（v5.5 新增 18 个全局配置/复制模板 key）", len(DEFAULT_PANEL_TEXTS) == 652)
+    ok &= check("key 总数 654（v5.5 新增 18 个全局配置/复制模板 key，v5.7 新增 2 个统计 key）", len(DEFAULT_PANEL_TEXTS) == 654)
     ok &= check("旧 LIMIT 500 剪枝代码已删", "LIMIT 500" not in gf_src)
     ok &= check("group_features 用 ARCHIVE_MAX_PER_GROUP = 10000",
                 "ARCHIVE_MAX_PER_GROUP = 10000" in gf_src)
