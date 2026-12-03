@@ -1383,6 +1383,41 @@ def _detect_icon_type(content: bytes) -> str:
     return ""
 
 
+def _compress_icon(content: bytes, ext: str) -> tuple[bytes, bool]:
+    """v5.14：上传时自动压图。最长边 >128px 的 PNG/JPEG/WebP 缩到 128px
+    （LANCZOS，只缩小不放大；PNG 保留透明通道并 optimize，JPEG/WebP
+    质量 85），返回 (压后字节, True)。以下情况原样返回 (content, False)：
+    GIF（怕动图）、最长边已 ≤128px、Pillow 不可用或解码失败（比如只有
+    魔数的最小文件）。压缩失败绝不拖垮上传，只记一条 warning。"""
+    if ext == "gif":
+        return content, False
+    try:
+        from PIL import Image
+        import io as _io
+        with Image.open(_io.BytesIO(content)) as im:
+            if max(im.size) <= 128:
+                return content, False
+            fmt = (im.format or "").upper()
+            if fmt in ("PNG", "WEBP"):
+                has_alpha = im.mode in ("RGBA", "LA", "PA") or "transparency" in im.info
+                im2 = im.convert("RGBA" if has_alpha else "RGB")
+            else:
+                im2 = im.convert("RGB")
+                fmt = "JPEG"
+            im2.thumbnail((128, 128), Image.LANCZOS)
+            buf = _io.BytesIO()
+            if fmt == "PNG":
+                im2.save(buf, format="PNG", optimize=True)
+            elif fmt == "WEBP":
+                im2.save(buf, format="WEBP", quality=85)
+            else:
+                im2.save(buf, format="JPEG", quality=85, optimize=True)
+            return buf.getvalue(), True
+    except Exception:
+        logger.warning("图标压缩失败，原样保存: ext=%s", ext, exc_info=True)
+        return content, False
+
+
 @api_router.post("/api/panel-icon-upload")
 async def api_upload_panel_icon(
     file: UploadFile = File(...),
@@ -1396,7 +1431,10 @@ async def api_upload_panel_icon(
     文件名用内容 SHA-256 + 类型扩展名，绝不用用户传的文件名；
     文件存在 ICONS_DIR（容器里 /app/data/icons，随 data 卷持久化），
     由 /static/icons 对外提供访问。
-    返回 {"status": "ok", "url": "https://<WEBAPP_BASE_URL>/static/icons/<hash>.<ext>"}，
+    v5.14：上传时自动压图——最长边 >128px 的 PNG/JPEG/WebP 缩到 128px
+    再存（GIF 原样；已 ≤128px 的原样；压失败也原样保存不报错）。
+    返回 {"status": "ok", "url": "https://<WEBAPP_BASE_URL>/static/icons/<hash>.<ext>",
+    "compressed": 是否压过, "bytes": 存盘字节数}，
     Space 把这个 url 写进 mod.<id>.icon 即可。"""
     if auth["via_admin_token"]:
         operator = "admin_token"
@@ -1416,14 +1454,17 @@ async def api_upload_panel_icon(
     ext = _detect_icon_type(content)
     if not ext:
         raise HTTPException(status_code=400, detail="只支持 PNG/JPEG/WebP/GIF 图片")
+    # v5.14：上传时自动压到最长边 128px（GIF/小图/压失败都原样保存）
+    content, compressed = _compress_icon(content, ext)
     filename = hashlib.sha256(content).hexdigest() + "." + ext
     icons_dir = Path(settings.ICONS_DIR)
     icons_dir.mkdir(parents=True, exist_ok=True)
     (icons_dir / filename).write_bytes(content)
     url = f"{settings.WEBAPP_BASE_URL}/static/icons/{filename}"
-    logger.info("面板图标已上传: operator=%s file=%s size=%d",
-                operator, filename, len(content))
-    return {"status": "ok", "url": url}
+    logger.info("面板图标已上传: operator=%s file=%s size=%d compressed=%s",
+                operator, filename, len(content), compressed)
+    return {"status": "ok", "url": url,
+            "compressed": compressed, "bytes": len(content)}
 
 
 # ==================== 5. 内容安全审计与敏感词 ====================
