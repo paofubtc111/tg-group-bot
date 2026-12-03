@@ -282,7 +282,7 @@
       <!-- 顶部群组运行状态速览条 -->
       <div class="p-4 rounded-2xl bg-[var(--md-surface-container-low)] border border-[var(--md-outline-variant)] flex flex-wrap items-center justify-between gap-3 elev-1 ">
         <div class="flex items-center gap-3">
-          <div class="w-11 h-11 rounded-2xl bg-[var(--md-primary-container)] flex items-center justify-center text-[var(--md-on-primary-container)] font-bold text-sm" id="overview-group-badge">
+          <div class="w-11 h-11 rounded-2xl bg-[var(--md-primary-container)] flex items-center justify-center text-[var(--md-on-primary-container)] font-bold text-sm overflow-hidden" id="overview-group-badge">
             TG
           </div>
           <div>
@@ -1700,7 +1700,7 @@
   <footer class="fixed bottom-0 inset-x-0 z-40 m3-bottombar border-t border-[var(--md-outline-variant)] px-4 py-2.5">
     <div class="max-w-3xl mx-auto flex items-center justify-between gap-3">
       <div class="flex items-center gap-3 min-w-0">
-        <div id="bottom-group-avatar" class="w-10 h-10 rounded-xl bg-[var(--md-primary-container)] flex items-center justify-center text-[var(--md-on-primary-container)] font-bold text-sm shrink-0">
+        <div id="bottom-group-avatar" class="w-10 h-10 rounded-xl bg-[var(--md-primary-container)] flex items-center justify-center text-[var(--md-on-primary-container)] font-bold text-sm shrink-0 overflow-hidden">
           TG
         </div>
         <div class="min-w-0">
@@ -3304,12 +3304,20 @@
       renderHubCards();
     }
 
+    // v5.11：群头像。有 photo_url 就显示真实 Telegram 头像图片，
+    // 没有就保持原来的字母（标题前两个字符大写）。
+    function groupAvatarHtml(grp, roundedClass) {
+      const url = grp && grp.photo_url;
+      if (url) return `<img src="${escapeHtml(url)}" alt="" class="w-full h-full object-cover ${roundedClass}" />`;
+      const title = grp ? (grp.group_title || '') : '';
+      return escapeHtml(title.slice(0, 2).toUpperCase());
+    }
+
     function populateOverviewAndBottomBar() {
       const grp = appState.groups.find(g => g.group_id === appState.activeGroupId) || appState.groups[0];
       const title = grp ? grp.group_title : `群组 ${appState.activeGroupId}`;
-      const initials = title.slice(0, 2).toUpperCase();
 
-      document.getElementById('overview-group-badge').textContent = initials;
+      document.getElementById('overview-group-badge').innerHTML = groupAvatarHtml(grp, 'rounded-2xl');
       document.getElementById('overview-group-title').textContent = title;
       document.getElementById('overview-group-id').textContent = String(appState.activeGroupId);
       document.getElementById('overview-admin-name').textContent =
@@ -3323,7 +3331,7 @@
       const lockPill = document.getElementById('overview-lockdown-pill');
       if (lockPill) lockPill.classList.toggle('hidden', !m.lockdown_mode);
 
-      document.getElementById('bottom-group-avatar').textContent = initials;
+      document.getElementById('bottom-group-avatar').innerHTML = groupAvatarHtml(grp, 'rounded-xl');
       document.getElementById('bottom-group-name').textContent = title;
     }
 
@@ -6817,8 +6825,8 @@
             }"
           >
             <div class="flex items-center gap-3 min-w-0">
-              <div class="w-9 h-9 rounded-xl bg-[var(--md-surface-container-low)] flex items-center justify-center font-bold text-xs text-[var(--md-primary)] shrink-0">
-                ${escapeHtml(g.group_title.slice(0, 2).toUpperCase())}
+              <div class="w-9 h-9 rounded-xl bg-[var(--md-surface-container-low)] flex items-center justify-center font-bold text-xs text-[var(--md-primary)] shrink-0 overflow-hidden">
+                ${groupAvatarHtml(g, 'rounded-xl')}
               </div>
               <div class="min-w-0">
                 <div class="text-xs font-bold truncate">${escapeHtml(g.group_title)}</div>

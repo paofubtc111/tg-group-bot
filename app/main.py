@@ -144,6 +144,12 @@ def create_app() -> FastAPI:
     app.mount("/static/icons",
               StaticFiles(directory=settings.ICONS_DIR, html=False),
               name="panel-icons")
+    # v5.11：群头像静态目录。GROUP_PHOTOS_DIR 容器里是 /app/data/group-photos，
+    # 随 ./data:/app/data 挂载卷持久化；目录不存在时先建出来再挂。
+    os.makedirs(settings.GROUP_PHOTOS_DIR, exist_ok=True)
+    app.mount("/static/group-photos",
+              StaticFiles(directory=settings.GROUP_PHOTOS_DIR, html=False),
+              name="group-photos")
     app.include_router(api_router)
     return app
 

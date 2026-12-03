@@ -855,7 +855,7 @@ def test_llm_pipeline_order():
 
 
 def test_main_script_node_check():
-    """按行号抽取主 <script> 块（1744 行 <script> 至 6845 行 </script> 之间，v5.10 新增 hub.icon CSS 与 hubIconHtml 后移位）
+    """按行号抽取主 <script> 块（1744 行 <script> 至 6853 行 </script> 之间，v5.10 新增 hub.icon CSS 与 hubIconHtml 后移位）
     跑 node --check；不按 <script> 标签行匹配，避免把标签本身带进去误报。
     行号随 v5.2 成员列表抽屉加入而移动（v5.1 是 1687/6542，v5.0 是 1675/6427）。"""
     html_path = os.path.join(os.path.dirname(__file__), "..",
@@ -869,8 +869,8 @@ def test_main_script_node_check():
     ok = True
     ok &= check("主 <script> 块行号定位：最后一个 <script> 在 1744 行",
                 script_opens and script_opens[-1] + 1 == 1744)
-    ok &= check("主 </script> 在 6845 行",
-                script_closes and script_closes[-1] + 1 == 6845)
+    ok &= check("主 </script> 在 6853 行",
+                script_closes and script_closes[-1] + 1 == 6853)
     if not ok:
         return False
     js_path = "/tmp/test_mute_hours_main_script.js"

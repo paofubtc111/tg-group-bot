@@ -29,6 +29,11 @@ class Settings:
     # 首页功能卡片图标图片存放目录（v5.9）。容器里落在 /app/data/icons，
     # 随 ./data:/app/data 挂载卷持久化，重建容器不丢；可用 ICONS_DIR 覆盖。
     ICONS_DIR: str = os.getenv("ICONS_DIR", str(BASE_DIR / "data" / "icons"))
+    # 群头像存放目录（v5.11）。容器里落在 /app/data/group-photos，
+    # 随 ./data:/app/data 挂载卷持久化，重建容器不丢；可用 GROUP_PHOTOS_DIR 覆盖。
+    GROUP_PHOTOS_DIR: str = os.getenv(
+        "GROUP_PHOTOS_DIR", str(BASE_DIR / "data" / "group_photos")
+    )
 
 
 settings = Settings()

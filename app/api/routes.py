@@ -24,6 +24,7 @@ from app.api.auth import (
 )
 from app.bot.handlers.captcha import UNRESTRICTED_PERMISSIONS
 from app.config import settings
+from app.group_photos import get_group_photo_url, refresh_all_group_photos
 from app.database.db import (
     DEFAULT_BOT_MENU_BUTTONS,
     DEFAULT_BOT_WELCOME_BUTTONS,
@@ -430,6 +431,8 @@ async def api_list_admin_groups(
     managed_groups = []
     for grp in all_groups:
         if await check_user_is_group_admin(request, grp["group_id"], user_id):
+            # v5.11：面板群列表带上头像（有头像是公网 URL，没有是 None）。
+            grp["photo_url"] = get_group_photo_url(grp["group_id"])
             managed_groups.append(grp)
 
     return {"groups": managed_groups}
@@ -1796,10 +1799,14 @@ async def api_feed_import(payload: FeedImportPayload, request: Request) -> dict:
 
 @api_router.get("/api/admin/groups")
 async def api_admin_groups(request: Request) -> dict:
-    """小花群管后台群组同步专用只读接口（供后台定时/手动同步调用）。
+    """小花群管后台群组同步专用接口（供后台定时/手动同步调用）。
     鉴权：请求头 X-Admin-Token 须等于环境变量 ADMIN_SYNC_TOKEN。
     不走 Telegram WebApp 签名；只读 group_settings 全表，不写库。
-    Token 不正确或未配置时分别返回 401 / 503，token 本身不记日志。"""
+    Token 不正确或未配置时分别返回 401 / 503，token 本身不记日志。
+    v5.11：每个群对象新增 photo_url（有头像是公网 https URL，没有是
+    null）；返回前顺带刷新一次群头像（best-effort：Bot 未在线跳过，
+    单个群失败只记日志，绝不拖垮群列表返回）。
+    """
     token = settings.ADMIN_SYNC_TOKEN
     if not token:
         raise HTTPException(status_code=503, detail="未配置 ADMIN_SYNC_TOKEN")
@@ -1812,6 +1819,13 @@ async def api_admin_groups(request: Request) -> dict:
             "added_by_username, store_chat_data, invite_link, created_at, updated_at "
             "FROM group_settings ORDER BY group_id"
         )
+    # v5.11：同步时顺带刷新群头像（只刷新磁盘文件与 state，不写库）。
+    bot = getattr(request.app.state, "bot", None)
+    if bot is not None:
+        try:
+            await refresh_all_group_photos(bot, [row["group_id"] for row in rows])
+        except Exception as exc:
+            logger.warning("同步群头像刷新异常: %s", exc)
     groups = []
     for row in rows:
         created_at = row.get("created_at")
@@ -1825,6 +1839,7 @@ async def api_admin_groups(request: Request) -> dict:
                 "added_by_username": row.get("added_by_username"),
                 "store_chat_data": bool(row.get("store_chat_data")),
                 "invite_link": row.get("invite_link") or "",
+                "photo_url": get_group_photo_url(row["group_id"]),
                 "created_at": created_at.isoformat() if hasattr(created_at, "isoformat") else created_at,
                 "updated_at": updated_at.isoformat() if hasattr(updated_at, "isoformat") else updated_at,
             }
@@ -1841,6 +1856,26 @@ def _require_admin_token(request: Request) -> None:
     got = request.headers.get("X-Admin-Token", "")
     if not got or got != token:
         raise HTTPException(status_code=401, detail="token 不正确")
+
+
+@api_router.post("/api/admin/groups/refresh-photos")
+async def api_admin_refresh_group_photos(request: Request) -> dict:
+    """手动刷新全部已登记群的头像（v5.11；供后台手动触发）。
+    鉴权与 GET /api/admin/groups 同一套 X-Admin-Token。
+    Bot 未在线时 503；单个群失败只记在 results 里，不影响其他群。
+    返回 {"status": "ok", "results": {group_id: {...}},
+          "photos": {group_id: 公网 URL 或 null}}。
+    """
+    _require_admin_token(request)
+    bot = getattr(request.app.state, "bot", None)
+    if bot is None:
+        raise HTTPException(status_code=503, detail="Bot 未在线，无法刷新群头像")
+    async with get_db() as db:
+        rows = await db.fetch("SELECT group_id FROM group_settings ORDER BY group_id")
+    group_ids = [row["group_id"] for row in rows]
+    results = await refresh_all_group_photos(bot, group_ids)
+    photos = {str(gid): get_group_photo_url(gid) for gid in group_ids}
+    return {"status": "ok", "results": results, "photos": photos}
 
 
 class StoreChatDataPayload(BaseModel):
