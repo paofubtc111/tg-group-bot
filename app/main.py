@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import logging
+import os
 from typing import Optional
 
 import uvicorn
@@ -9,6 +10,7 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 from app.api.routes import api_router
 from app.bot.handlers import setup_bot_routers
@@ -135,6 +137,13 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    # v5.9：面板图标图片静态目录。ICONS_DIR 容器里是 /app/data/icons，
+    # 随 ./data:/app/data 挂载卷持久化；目录不存在时先建出来再挂
+    # （StaticFiles 要求目录已存在）。
+    os.makedirs(settings.ICONS_DIR, exist_ok=True)
+    app.mount("/static/icons",
+              StaticFiles(directory=settings.ICONS_DIR, html=False),
+              name="panel-icons")
     app.include_router(api_router)
     return app
 

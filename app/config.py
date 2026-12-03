@@ -26,6 +26,9 @@ class Settings:
     FEED_IMPORT_TOKEN: str = os.getenv("FEED_IMPORT_TOKEN", "")
     # 小花群管后台群组同步接口的共享密钥（X-Admin-Token）。为空时该接口不可用。
     ADMIN_SYNC_TOKEN: str = os.getenv("ADMIN_SYNC_TOKEN", "")
+    # 首页功能卡片图标图片存放目录（v5.9）。容器里落在 /app/data/icons，
+    # 随 ./data:/app/data 挂载卷持久化，重建容器不丢；可用 ICONS_DIR 覆盖。
+    ICONS_DIR: str = os.getenv("ICONS_DIR", str(BASE_DIR / "data" / "icons"))
 
 
 settings = Settings()

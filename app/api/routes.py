@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import io
 import json
 import logging
@@ -10,7 +11,7 @@ from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
 from aiogram.types import ChatPermissions
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, StreamingResponse
 import httpx
 from pydantic import BaseModel, Field
@@ -1348,6 +1349,68 @@ async def api_save_panel_texts(
             updated += 1
     logger.info("面板文字已更新: operator=%s updated=%d", operator, updated)
     return {"status": "ok", "updated": updated}
+
+
+# ==================== v5.9 面板图标图片上传（供 Space 存功能卡片图标） ====================
+
+ICON_UPLOAD_MAX_BYTES = 2 * 1024 * 1024  # 2MB
+
+
+def _detect_icon_type(content: bytes) -> str:
+    """按文件头魔数识别图片类型（不信扩展名和 Content-Type）。
+    返回 png / jpg / gif / webp，识别不出返回 ''。"""
+    if content.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if content.startswith(b"\xff\xd8\xff"):
+        return "jpg"
+    if content.startswith(b"GIF8"):
+        return "gif"
+    if len(content) >= 12 and content[:4] == b"RIFF" and content[8:12] == b"WEBP":
+        return "webp"
+    return ""
+
+
+@api_router.post("/api/panel-icon-upload")
+async def api_upload_panel_icon(
+    file: UploadFile = File(...),
+    auth: dict = Depends(_panel_texts_auth),
+) -> dict:
+    """上传首页功能卡片图标图片（v5.9；只供 Space 调用）。
+    鉴权与 POST /api/panel-texts 写接口完全相同：X-Admin-Token
+    （ADMIN_SYNC_TOKEN）或白名单面板用户（8449446199 / 5853665560）
+    的 Telegram initData；其他人 403。
+    只接受 PNG/JPEG/WebP/GIF、≤2MB；按文件头魔数校验类型；
+    文件名用内容 SHA-256 + 类型扩展名，绝不用用户传的文件名；
+    文件存在 ICONS_DIR（容器里 /app/data/icons，随 data 卷持久化），
+    由 /static/icons 对外提供访问。
+    返回 {"status": "ok", "url": "https://<WEBAPP_BASE_URL>/static/icons/<hash>.<ext>"}，
+    Space 把这个 url 写进 mod.<id>.icon 即可。"""
+    if auth["via_admin_token"]:
+        operator = "admin_token"
+    else:
+        uid = int(auth["user"]["id"])
+        if uid not in BOT_WELCOME_MENU_EDITORS:
+            raise HTTPException(
+                status_code=403,
+                detail="无权上传图标：仅限指定管理员",
+            )
+        operator = str(uid)
+    content = await file.read(ICON_UPLOAD_MAX_BYTES + 1)
+    if len(content) > ICON_UPLOAD_MAX_BYTES:
+        raise HTTPException(status_code=413, detail="图片超过 2MB 上限")
+    if not content:
+        raise HTTPException(status_code=400, detail="上传的文件为空")
+    ext = _detect_icon_type(content)
+    if not ext:
+        raise HTTPException(status_code=400, detail="只支持 PNG/JPEG/WebP/GIF 图片")
+    filename = hashlib.sha256(content).hexdigest() + "." + ext
+    icons_dir = Path(settings.ICONS_DIR)
+    icons_dir.mkdir(parents=True, exist_ok=True)
+    (icons_dir / filename).write_bytes(content)
+    url = f"{settings.WEBAPP_BASE_URL}/static/icons/{filename}"
+    logger.info("面板图标已上传: operator=%s file=%s size=%d",
+                operator, filename, len(content))
+    return {"status": "ok", "url": url}
 
 
 # ==================== 5. 内容安全审计与敏感词 ====================
