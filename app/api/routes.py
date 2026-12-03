@@ -1031,7 +1031,10 @@ def _valid_ollama_base_url(raw: str) -> str:
 
 @api_router.get("/api/ollama-tunnel")
 async def api_get_ollama_tunnel(auth: dict = Depends(_dual_auth)) -> dict:
-    """返回当前全局 Ollama 隧道地址（v4.8；未设置返回空字符串）。"""
+    """返回当前全局 Ollama 隧道地址（v4.8；未设置返回空字符串）。
+    v5.12：读也只限白名单两号或 X-Admin-Token（隧道地址不再对任意
+    Telegram 用户可见）。"""
+    _require_bot_settings_editor(auth)
     value = await get_global_setting("ollama_base_url")
     return {"status": "ok", "base_url": (value or "").strip()}
 
@@ -1041,11 +1044,14 @@ async def api_set_ollama_tunnel(
     payload: OllamaTunnelPayload, auth: dict = Depends(_dual_auth)
 ) -> dict:
     """设置全局 Ollama 隧道地址（v4.8；看门狗写这里，各群没配单独地址时
-    且在白名单里才走它）。非法地址 400。"""
+    且在白名单里才走它）。非法地址 400。
+    v5.12：补写权限校验（此前漏了，任意 Telegram 用户可改全局地址）。"""
+    operator = _require_bot_settings_editor(auth)
     base_url = _valid_ollama_base_url(payload.base_url)
     if not base_url:
         raise HTTPException(status_code=400, detail="base_url 必须是合法的 http(s) 地址")
     await set_global_setting("ollama_base_url", base_url)
+    logger.info("全局 Ollama 隧道地址已更新: operator=%s base_url=%s", operator, base_url)
     return {"status": "ok", "base_url": base_url}
 
 
@@ -1071,7 +1077,9 @@ async def api_get_ollama_status(auth: dict = Depends(_dual_auth)) -> dict:
     """只读（v4.9）：机器人自己在 Render 网络里探测全局 Ollama 隧道地址
     是否可达。全局地址未设置时 url/ok/status 均为 null，不做探测；不写库。
     ok 只在探测到 HTTP 200 时为 true；探测异常/超时时 status 为 null 且
-    ok 为 false。checked_at 为 UTC ISO 时间。"""
+    ok 为 false。checked_at 为 UTC ISO 时间。
+    v5.12：读也只限白名单两号或 X-Admin-Token。"""
+    _require_bot_settings_editor(auth)
     checked_at = datetime.now(timezone.utc).isoformat()
     base_url = (await get_global_setting("ollama_base_url") or "").strip()
     if not base_url:
@@ -1092,7 +1100,9 @@ class LlmAllowlistPayload(BaseModel):
 
 @api_router.get("/api/llm-allowlist")
 async def api_get_llm_allowlist(auth: dict = Depends(_dual_auth)) -> dict:
-    """本地模型白名单（v4.8）：返回可用本地聊天模型的群 id 列表（带群名）。"""
+    """本地模型白名单（v4.8）：返回可用本地聊天模型的群 id 列表（带群名）。
+    v5.12：读也只限白名单两号或 X-Admin-Token。"""
+    _require_bot_settings_editor(auth)
     ids = await get_llm_allowlist()
     async with get_db() as db:
         rows = await db.fetch("SELECT group_id, group_title FROM group_settings")
