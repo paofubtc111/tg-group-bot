@@ -12,6 +12,7 @@ import re
 DEFAULT_PANEL_TEXTS: dict[str, dict[str, str]] = {
     'hub.title': {"text": "群管与 AI 控制中枢", "group_label": "中枢"},
     'hub.subtitle': {"text": "验证 · 欢迎 · 拦截 · 自动回复 · 定时 · 订阅 · 统计 · Ollama", "group_label": "中枢"},
+    'hub.icon': {"text": "🛡️", "group_label": "中枢"},
     'hub.doc_title': {"text": "TG 群管与本地大模型交互中枢 - Mini App 控制面板", "group_label": "中枢"},
     'hub.conn_init': {"text": "初始化中", "group_label": "中枢"},
     'hub.refresh': {"text": "刷新", "group_label": "中枢"},

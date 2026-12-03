@@ -7,11 +7,11 @@
 
 覆盖：
 1. 面板文字：HUB_MODULES 全部 30 个模块新增 mod.<id>.icon，默认值就是
-   各模块原来写死的 emoji；种子与内嵌字典一致，两边各 684 个 key
+   各模块原来写死的 emoji；种子与内嵌字典一致，两边各 685 个 key
    （654 + 30）；icon key 的 group_label 与该模块 title/desc 一致。
 2. DB 播种：init_db 后 panel_texts 里 mod.*.icon 共 30 行，值是默认 emoji。
 3. 前端：renderHubCards 用 moduleIconHtml(item) 渲染图标，不再直接插
-   ${item.icon}；.icon-tile img 有样式；主 <script> 块行号 1736–6823，
+   ${item.icon}；.icon-tile img 有样式；主 <script> 块行号 1744–6845，
    node --check 通过。
 4. 渲染逻辑（node 实跑从 index.html 抽出的真实 tx / escapeHtml /
    moduleIconHtml）：emoji 值原样出；http/https 值渲染成 <img>；
@@ -75,14 +75,14 @@ def test_panel_texts_icons():
                     for mid, _, tk, dk in mods))
     ok &= check("30 个 icon key 都在 index.html 内嵌字典里且值一致",
                 all(f'"{k}": "{v}"' in html for k, v in icon_keys.items()))
-    ok &= check("DEFAULT_PANEL_TEXTS 共 684 个 key",
-                len(DEFAULT_PANEL_TEXTS) == 684)
+    ok &= check("DEFAULT_PANEL_TEXTS 共 685 个 key",
+                len(DEFAULT_PANEL_TEXTS) == 685)
     inline_keys = re.findall(r'"([A-Za-z0-9_.\-]+)": "',
                              html[html.index("const DEFAULT_PANEL_TEXTS = {"):
                                   html.index("};", html.index(
                                       "const DEFAULT_PANEL_TEXTS = {"))])
-    ok &= check("index.html 内嵌字典共 684 个 key 且与种子集合一致",
-                len(inline_keys) == 684
+    ok &= check("index.html 内嵌字典共 685 个 key 且与种子集合一致",
+                len(inline_keys) == 685
                 and set(inline_keys) == set(DEFAULT_PANEL_TEXTS))
     return ok
 
@@ -140,10 +140,10 @@ def test_frontend_render():
                 and "object-fit: cover;" in html)
     script_opens = [i for i, ln in enumerate(lines) if "<script>" in ln]
     script_closes = [i for i, ln in enumerate(lines) if "</script>" in ln]
-    ok &= check("主 <script> 块行号：最后一个 <script> 在 1736 行",
-                script_opens and script_opens[-1] + 1 == 1736)
-    ok &= check("主 </script> 在 6823 行",
-                script_closes and script_closes[-1] + 1 == 6823)
+    ok &= check("主 <script> 块行号：最后一个 <script> 在 1744 行",
+                script_opens and script_opens[-1] + 1 == 1744)
+    ok &= check("主 </script> 在 6845 行",
+                script_closes and script_closes[-1] + 1 == 6845)
     script = "\n".join(lines[script_opens[-1] + 1:script_closes[-1]])
     with open("/tmp/test_v58_main_script.js", "w", encoding="utf-8") as f:
         f.write(script)

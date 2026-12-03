@@ -16,7 +16,7 @@
 5. 跨群复制模板：复制到新群是新行（group_id=新群、owner=本人、内容相同），
    原件不动；别人复制我的模板 403；
 6. /api/my-templates：只列我自己的模板，带来源群名；别人列表为空；
-7. 面板文字：key 总数 684，种子与内嵌字典一致，新 key 都在；
+7. 面板文字：key 总数 685，种子与内嵌字典一致，新 key 都在；
 8. 面板主 <script> 块 node --check 通过（行号动态定位）。
 """
 import asyncio
@@ -379,8 +379,8 @@ async def main():
     ok &= check("B 的模板列表为空", r.json().get("templates") == [])
     as_user(USER_A)
 
-    # 7. 面板文字：684 key，种子与内嵌字典一致，新 key 都在
-    ok &= check("面板文字 key 总数 684", len(DEFAULT_PANEL_TEXTS) == 684)
+    # 7. 面板文字：685 key，种子与内嵌字典一致，新 key 都在
+    ok &= check("面板文字 key 总数 685", len(DEFAULT_PANEL_TEXTS) == 685)
     with open(os.path.join(os.path.dirname(__file__), "..",
                            "app/web/templates/index.html"), encoding="utf-8") as f:
         html = f.read()
