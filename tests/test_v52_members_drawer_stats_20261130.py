@@ -33,9 +33,9 @@
 7. 面板：成员列表抽屉首次展开才加载（loaded 标志）、切视图只重置不加载、
    切群重置；禁言时长输入框与按 ID 补录行在抽屉外面；禁言行来源小标签
    （三种 tx 键、source 缺失不显示）；统计页存档关闭提示仅 store_chat_data
-   === false 时显示；5 个新 panel text 键两边一致（各 654 个 key（v5.5 新增 18 个 key，v5.7 新增 2 个 key））；
+   === false 时显示；5 个新 panel text 键两边一致（各 684 个 key（v5.5 新增 18 个 key，v5.7 新增 2 个 key，v5.8 新增 30 个 icon key））；
    成员页顶部“共 N 位成员”文案未动；
-8. 面板主 <script> 块按新行号（1729–6803，v5.5 前端新增后移位）抽取后 node --check 通过。
+8. 面板主 <script> 块按新行号（1736–6823，v5.8 新增图标 CSS 与 moduleIconHtml 后移位）抽取后 node --check 通过。
 """
 import asyncio
 import os
@@ -701,7 +701,7 @@ def test_members_drawer_panel():
     html = _read_html()
     lines = html.splitlines()
     ok = True
-    # 5 个新 panel text 键：种子值正确、内嵌字典一致、两边各 654 个 key（v5.5 新增 18 个 key，v5.7 新增 2 个 key）
+    # 5 个新 panel text 键：种子值正确、内嵌字典一致、两边各 684 个 key（v5.5 新增 18 个 key，v5.7 新增 2 个 key，v5.8 新增 30 个 icon key）
     new_keys = {
         "ui.members.restricted_source_timeout": "验证超时",
         "ui.members.restricted_source_admin": "管理员禁言",
@@ -714,14 +714,14 @@ def test_members_drawer_panel():
                     for k, v in new_keys.items()))
     ok &= check("5 个新键在 index.html 内嵌字典里与种子一致",
                 all(f'"{k}": "{v}"' in html for k, v in new_keys.items()))
-    ok &= check("DEFAULT_PANEL_TEXTS 共 654 个 key",
-                len(DEFAULT_PANEL_TEXTS) == 654)
+    ok &= check("DEFAULT_PANEL_TEXTS 共 684 个 key",
+                len(DEFAULT_PANEL_TEXTS) == 684)
     inline_keys = re.findall(r'"([A-Za-z0-9_.\-]+)": "',
                              html[html.index("const DEFAULT_PANEL_TEXTS = {"):
                                   html.index("};", html.index(
                                       "const DEFAULT_PANEL_TEXTS = {"))])
-    ok &= check("index.html 内嵌字典共 654 个 key 且与种子集合一致",
-                len(inline_keys) == 654
+    ok &= check("index.html 内嵌字典共 684 个 key 且与种子集合一致",
+                len(inline_keys) == 684
                 and set(inline_keys) == set(DEFAULT_PANEL_TEXTS))
 
     # 成员列表抽屉结构
@@ -810,7 +810,7 @@ def test_members_drawer_panel():
 
 
 def test_main_script_node_check():
-    """按新行号抽取主 <script> 块（1729 行 <script> 至 6803 行 </script> 之间）
+    """按新行号抽取主 <script> 块（1736 行 <script> 至 6823 行 </script> 之间）
     跑 node --check；行号随 v5.2 成员抽屉加入而移动（v5.1 是 1687/6542）。"""
     html_path = os.path.join(os.path.dirname(__file__), "..",
                              "app/web/templates/index.html")
@@ -821,10 +821,10 @@ def test_main_script_node_check():
     script_closes = [i for i, ln in enumerate(lines)
                      if ln.strip() == "</script>"]
     ok = True
-    ok &= check("主 <script> 块行号定位：最后一个 <script> 在 1729 行",
-                script_opens and script_opens[-1] + 1 == 1729)
-    ok &= check("主 </script> 在 6803 行",
-                script_closes and script_closes[-1] + 1 == 6803)
+    ok &= check("主 <script> 块行号定位：最后一个 <script> 在 1736 行",
+                script_opens and script_opens[-1] + 1 == 1736)
+    ok &= check("主 </script> 在 6823 行",
+                script_closes and script_closes[-1] + 1 == 6823)
     if not ok:
         return False
     js_path = "/tmp/test_v52_main_script.js"
