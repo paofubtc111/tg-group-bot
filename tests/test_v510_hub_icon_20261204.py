@@ -11,7 +11,7 @@
 2. DB 播种：init_db 后 panel_texts 里 hub.icon 值为 🛡️，全表共 685 行。
 3. 前端：头部盾牌 div 带 id="hub-header-icon"；applyPanelTexts 里用
    hubIconHtml() 渲染中枢图标；#hub-header-icon img 有样式（图片铺满
-   36px 圆角方块）；主 <script> 块行号 1744–6853，node --check 通过。
+   36px 圆角方块）；主 <script> 块行号 1744–6884，node --check 通过。
 4. 渲染逻辑（node 实跑从 index.html 抽出的真实 tx / escapeHtml /
    hubIconHtml）：emoji 值原样出；http/https 值渲染成 <img>；库里没
    key 回退 🛡️；值为空串也回退 🛡️；URL 里的 & 被转义。
@@ -106,7 +106,7 @@ def test_frontend_render():
     ok &= check("hubIconHtml：URL 分支渲染 <img>，否则回退 🛡️",
                 "indexOf('http://') === 0" in html
                 and "indexOf('https://') === 0" in html
-                and "'<img src=\"' + escapeHtml(v) + '\" alt=\"\" loading=\"lazy\" />'" in html
+                and "'<img src=\"' + escapeHtml(v) + '\" alt=\"\" loading=\"lazy\" data-fallback=\"🛡️\" />'" in html
                 and "if (v === 'hub.icon' || !v) v = '🛡️';" in html)
     ok &= check("#hub-header-icon img 有样式（图片铺满 36px 圆角方块）",
                 "#hub-header-icon img {" in html
@@ -117,8 +117,8 @@ def test_frontend_render():
     script_closes = [i for i, ln in enumerate(lines) if "</script>" in ln]
     ok &= check("主 <script> 块行号：最后一个 <script> 在 1744 行",
                 script_opens and script_opens[-1] + 1 == 1744)
-    ok &= check("主 </script> 在 6853 行",
-                script_closes and script_closes[-1] + 1 == 6853)
+    ok &= check("主 </script> 在 6884 行",
+                script_closes and script_closes[-1] + 1 == 6884)
     script = "\n".join(lines[script_opens[-1] + 1:script_closes[-1]])
     with open("/tmp/test_v510_main_script.js", "w", encoding="utf-8") as f:
         f.write(script)
@@ -163,10 +163,10 @@ const cases = [
 ];
 panelTexts = { 'hub.icon': 'https://cdn.example.com/x.png?u=1&v=2' };
 cases.push(['https 值渲染成 <img>', hubIconHtml(),
-   '<img src="https://cdn.example.com/x.png?u=1&amp;v=2" alt="" loading="lazy" />']);
+   '<img src="https://cdn.example.com/x.png?u=1&amp;v=2" alt="" loading="lazy" data-fallback="🛡️" />']);
 panelTexts = { 'hub.icon': 'http://img.example.com/a.png' };
 cases.push(['http 值渲染成 <img>', hubIconHtml(),
-   '<img src="http://img.example.com/a.png" alt="" loading="lazy" />']);
+   '<img src="http://img.example.com/a.png" alt="" loading="lazy" data-fallback="🛡️" />']);
 panelTexts = {};
 cases.push(['库里没 key 回退 🛡️', hubIconHtml(), '🛡️']);
 panelTexts = { 'hub.icon': '' };

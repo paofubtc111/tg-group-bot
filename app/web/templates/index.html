@@ -2938,6 +2938,17 @@
         .replace(/"/g, '&quot;');
     }
 
+    // v5.13：图片加载失败回退。功能卡图标/中枢图标/群头像的 <img> 都带
+    // data-fallback（emoji 或字母）；加载失败时用捕获阶段的 error 事件
+    // 把它换成回退内容，失败一次也不再显示坏图标记。
+    document.addEventListener('error', function (ev) {
+      const el = ev.target;
+      if (!el || el.tagName !== 'IMG' || !el.dataset || !el.dataset.fallback) return;
+      if (el.dataset.fbDone) return;
+      el.dataset.fbDone = '1';
+      el.outerHTML = el.dataset.fallback;
+    }, true);
+
     // ==================== 4. 视图路由与中枢卡片渲染 ====================
     function navigateToView(viewId) {
       appState.currentView = viewId;
@@ -3114,7 +3125,7 @@
       let v = tx(iconKey);
       if (v === iconKey || !v) v = item.icon;
       if (typeof v === 'string' && (v.indexOf('http://') === 0 || v.indexOf('https://') === 0)) {
-        return '<img src="' + escapeHtml(v) + '" alt="" loading="lazy" />';
+        return '<img src="' + escapeHtml(v) + '" alt="" loading="lazy" data-fallback="' + escapeHtml(item.icon) + '" />';
       }
       return escapeHtml(v);
     }
@@ -3125,9 +3136,26 @@
       let v = tx('hub.icon');
       if (v === 'hub.icon' || !v) v = '🛡️';
       if (typeof v === 'string' && (v.indexOf('http://') === 0 || v.indexOf('https://') === 0)) {
-        return '<img src="' + escapeHtml(v) + '" alt="" loading="lazy" />';
+        return '<img src="' + escapeHtml(v) + '" alt="" loading="lazy" data-fallback="🛡️" />';
       }
       return escapeHtml(v);
+    }
+
+    // v5.13：面板打开时预加载全部图片（功能卡 30 张 + 中枢 1 张 + 各群头像），
+    // 后台先下好，进页面直接读缓存；新人第一次打开也不用边看边等。
+    // 只做预热，不改渲染：失败的图片由上面的 error 回退接住。
+    function preloadPanelImages() {
+      const urls = new Set();
+      const hubV = tx('hub.icon');
+      if (typeof hubV === 'string' && /^https?:\/\//.test(hubV)) urls.add(hubV);
+      HUB_MODULES.forEach(function (item) {
+        const v = tx('mod.' + item.id + '.icon');
+        if (typeof v === 'string' && /^https?:\/\//.test(v)) urls.add(v);
+      });
+      (appState.groups || []).forEach(function (g) {
+        if (g && g.photo_url) urls.add(g.photo_url);
+      });
+      urls.forEach(function (u) { const im = new Image(); im.src = u; });
     }
 
     function renderHubCards() {
@@ -3302,15 +3330,18 @@
       populateBotMenuForm();
       loadCurrentViewModule();
       renderHubCards();
+      // v5.13：首屏数据齐了，后台预热全部图标与群头像
+      preloadPanelImages();
     }
 
     // v5.11：群头像。有 photo_url 就显示真实 Telegram 头像图片，
     // 没有就保持原来的字母（标题前两个字符大写）。
     function groupAvatarHtml(grp, roundedClass) {
       const url = grp && grp.photo_url;
-      if (url) return `<img src="${escapeHtml(url)}" alt="" class="w-full h-full object-cover ${roundedClass}" />`;
       const title = grp ? (grp.group_title || '') : '';
-      return escapeHtml(title.slice(0, 2).toUpperCase());
+      const initials = escapeHtml(title.slice(0, 2).toUpperCase());
+      if (url) return `<img src="${escapeHtml(url)}" alt="" class="w-full h-full object-cover ${roundedClass}" data-fallback="${initials}" />`;
+      return initials;
     }
 
     function populateOverviewAndBottomBar() {

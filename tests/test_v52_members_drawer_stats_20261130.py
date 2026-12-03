@@ -35,7 +35,7 @@
    （三种 tx 键、source 缺失不显示）；统计页存档关闭提示仅 store_chat_data
    === false 时显示；5 个新 panel text 键两边一致（各 685 个 key（v5.5 新增 18 个 key，v5.7 新增 2 个 key，v5.8 新增 30 个 icon key））；
    成员页顶部“共 N 位成员”文案未动；
-8. 面板主 <script> 块按新行号（1744–6853，v5.10 新增 hub.icon CSS 与 hubIconHtml 后移位）抽取后 node --check 通过。
+8. 面板主 <script> 块按新行号（1744–6884，v5.13 图片回退与预加载后移位）抽取后 node --check 通过。
 """
 import asyncio
 import os
@@ -810,7 +810,7 @@ def test_members_drawer_panel():
 
 
 def test_main_script_node_check():
-    """按新行号抽取主 <script> 块（1744 行 <script> 至 6853 行 </script> 之间）
+    """按新行号抽取主 <script> 块（1744 行 <script> 至 6884 行 </script> 之间）
     跑 node --check；行号随 v5.2 成员抽屉加入而移动（v5.1 是 1687/6542）。"""
     html_path = os.path.join(os.path.dirname(__file__), "..",
                              "app/web/templates/index.html")
@@ -823,8 +823,8 @@ def test_main_script_node_check():
     ok = True
     ok &= check("主 <script> 块行号定位：最后一个 <script> 在 1744 行",
                 script_opens and script_opens[-1] + 1 == 1744)
-    ok &= check("主 </script> 在 6853 行",
-                script_closes and script_closes[-1] + 1 == 6853)
+    ok &= check("主 </script> 在 6884 行",
+                script_closes and script_closes[-1] + 1 == 6884)
     if not ok:
         return False
     js_path = "/tmp/test_v52_main_script.js"

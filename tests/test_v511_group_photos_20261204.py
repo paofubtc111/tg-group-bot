@@ -196,8 +196,8 @@ def test_frontend():
     script_closes = [i for i, ln in enumerate(lines) if "</script>" in ln]
     ok &= check("主 <script> 块行号：最后一个 <script> 在 1744 行",
                 script_opens and script_opens[-1] + 1 == 1744)
-    ok &= check("主 </script> 在 6853 行",
-                script_closes and script_closes[-1] + 1 == 6853)
+    ok &= check("主 </script> 在 6884 行",
+                script_closes and script_closes[-1] + 1 == 6884)
     script = "\n".join(lines[script_opens[-1] + 1:script_closes[-1]])
     with open("/tmp/test_v511_main_script.js", "w", encoding="utf-8") as f:
         f.write(script)
@@ -234,14 +234,14 @@ def test_avatar_logic_node():
 const cases = [
   ['有 photo_url 渲染 <img>',
    groupAvatarHtml({group_title: '拥抱A i', photo_url: 'https://zeustg.xyz/static/group-photos/-1001111111111.jpg'}, 'rounded-2xl'),
-   '<img src="https://zeustg.xyz/static/group-photos/-1001111111111.jpg" alt="" class="w-full h-full object-cover rounded-2xl" />'],
+   '<img src="https://zeustg.xyz/static/group-photos/-1001111111111.jpg" alt="" class="w-full h-full object-cover rounded-2xl" data-fallback="拥抱" />'],
   ['没 photo_url 回退字母（标题前两字大写）',
    groupAvatarHtml({group_title: '拥抱A i', photo_url: null}, 'rounded-2xl'), '拥抱'],
   ['photo_url 为空串也回退字母',
    groupAvatarHtml({group_title: 'FoxAI', photo_url: ''}, 'rounded-xl'), 'FO'],
   ['URL 里的 & 被转义',
    groupAvatarHtml({group_title: 'X', photo_url: 'https://x.example.com/a.jpg?u=1&v=2'}, 'rounded-xl'),
-   '<img src="https://x.example.com/a.jpg?u=1&amp;v=2" alt="" class="w-full h-full object-cover rounded-xl" />'],
+   '<img src="https://x.example.com/a.jpg?u=1&amp;v=2" alt="" class="w-full h-full object-cover rounded-xl" data-fallback="X" />'],
   ['群对象为空回退空串',
    groupAvatarHtml(null, 'rounded-xl'), ''],
 ];
