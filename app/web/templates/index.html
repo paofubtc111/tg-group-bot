@@ -2918,6 +2918,10 @@
     // 超过 5px 才算拖动：拖动时改 scrollLeft 并加 dragging 样式（抓紧
     // 的手 + 禁选文字），松开后那次 click 是拖动的收尾，在捕获阶段拦
     // 掉，不触发芯片的 filterHubByCategory；小幅度点按（≤5px）照常点芯片。
+    // v5.21：setPointerCapture 不能在 pointerdown 里调——捕获会把
+    // pointerup 重定向到容器，click 事件的目标就变成容器、芯片收不到
+    // 点击（v5.20 上线后点不了芯片就是这个原因）。改成只在真正拖动
+    // （超过 5px）时才捕获，普通点按全程不捕获，click 正常落在芯片上。
     function initCategoryBarDrag() {
       const bar = document.getElementById('category-tabs-container');
       if (!bar) return;
@@ -2926,12 +2930,12 @@
         if (e.pointerType !== 'mouse' || e.button !== 0) return;
         downX = e.clientX; startLeft = bar.scrollLeft;
         dragging = true; moved = false;
-        try { bar.setPointerCapture(e.pointerId); } catch (_) {}
       });
       bar.addEventListener('pointermove', (e) => {
         if (!dragging) return;
         const dx = e.clientX - downX;
         if (Math.abs(dx) > 5) {
+          if (!moved) { try { bar.setPointerCapture(e.pointerId); } catch (_) {} }
           moved = true;
           bar.classList.add('dragging');
           bar.scrollLeft = startLeft - dx;

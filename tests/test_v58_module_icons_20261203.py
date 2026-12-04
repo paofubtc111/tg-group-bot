@@ -11,7 +11,7 @@
    （654 + 30）；icon key 的 group_label 与该模块 title/desc 一致。
 2. DB 播种：init_db 后 panel_texts 里 mod.*.icon 共 30 行，值是默认 emoji。
 3. 前端：renderHubCards 用 moduleIconHtml(item) 渲染图标，不再直接插
-   ${item.icon}；.icon-tile img 有样式；主 <script> 块行号 1673–6379，
+   ${item.icon}；.icon-tile img 有样式；主 <script> 块行号 1673–6383，
    node --check 通过。
 4. 渲染逻辑（node 实跑从 index.html 抽出的真实 tx / escapeHtml /
    moduleIconHtml）：emoji 值原样出；http/https 值渲染成 <img>；
@@ -142,8 +142,8 @@ def test_frontend_render():
     script_closes = [i for i, ln in enumerate(lines) if "</script>" in ln]
     ok &= check("主 <script> 块行号：最后一个 <script> 在 1673 行",
                 script_opens and script_opens[-1] + 1 == 1673)
-    ok &= check("主 </script> 在 6379 行",
-                script_closes and script_closes[-1] + 1 == 6379)
+    ok &= check("主 </script> 在 6383 行",
+                script_closes and script_closes[-1] + 1 == 6383)
     script = "\n".join(lines[script_opens[-1] + 1:script_closes[-1]])
     with open("/tmp/test_v58_main_script.js", "w", encoding="utf-8") as f:
         f.write(script)

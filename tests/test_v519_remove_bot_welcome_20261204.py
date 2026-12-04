@@ -26,7 +26,7 @@ pao 2026-12-04 23:59 定：机器人欢迎语也从面板里删掉，只能在 S
 1. 前端静态：HUB_MODULES 共 28 条、有 bottom-buttons、无 bot-welcome、
    无 bot-menu；面板 HTML 里没有 view-bot-welcome 视图、没有
    populateBotWelcomeForm / saveBotWelcome / bw* 函数、allViews 里
-   没有它；主 <script> 块行号 1673–6379，node --check 通过。
+   没有它；主 <script> 块行号 1673–6383，node --check 通过。
 2. node 实跑真实的 renderHubCards：默认视图 28 个卡片、机器人欢迎语
    不在、群底部按钮在；搜“机器人欢迎语”找不到卡片；收藏里有
    bot-welcome 旧行时不崩、28 个卡片都在。
@@ -89,8 +89,8 @@ def test_frontend_strings():
     script_closes = [i for i, ln in enumerate(lines) if "</script>" in ln]
     ok &= check("主 <script> 块行号：最后一个 <script> 在 1673 行",
                 script_opens and script_opens[-1] + 1 == 1673)
-    ok &= check("主 </script> 在 6379 行",
-                script_closes and script_closes[-1] + 1 == 6379)
+    ok &= check("主 </script> 在 6383 行",
+                script_closes and script_closes[-1] + 1 == 6383)
     script = "\n".join(lines[script_opens[-1] + 1:script_closes[-1]])
     with open("/tmp/test_v519_main_script.js", "w", encoding="utf-8") as f:
         f.write(script)

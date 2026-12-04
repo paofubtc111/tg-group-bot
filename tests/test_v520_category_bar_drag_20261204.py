@@ -13,13 +13,20 @@ pao 2026-12-05 00:39（电脑端截图）：分类栏在电脑上也要能按住
 - CSS：容器与芯片默认抓手光标，拖动时抓紧的手。
 手机端不动：touch 指针不进拖拽分支，原生滑动与 pan-x 照旧。
 
+v5.21 回归：setPointerCapture 不能在 pointerdown 里调——捕获会把
+pointerup 重定向到容器，click 事件的目标就变成容器、芯片收不到点击
+（v5.20 上线后点不了芯片就是这个原因）。改成只在真正拖动（超过 5px）
+时才捕获，普通点按全程不捕获，click 正常落在芯片上。本测试补了捕获
+时序断言：按下时不捕获、超过 5px 捕获一次、再移动不重复捕获、直接点
+芯片全程不捕获。
+
 跑法：
   NO_PROXY=localhost,127.0.0.1 no_proxy=localhost,127.0.0.1 \
     ~/workspace/.venv-bot-test/bin/python -u tests/test_v520_category_bar_drag_20261204.py
 
 覆盖：
 1. 前端静态：initCategoryBarDrag 函数存在、在 initApp 里被调用；
-   grab/grabbing 样式在；容器 id 在；主 <script> 块行号 1673–6379，
+   grab/grabbing 样式在；容器 id 在；主 <script> 块行号 1673–6383，
    node --check 通过。
 2. node 实跑真实的 initCategoryBarDrag（模拟元素 + 指针事件）：
    向左拖 scrollLeft 变大、向右拖变小、拖动加 dragging 样式、拖后
@@ -69,6 +76,12 @@ def test_frontend_strings():
                 "e.pointerType !== 'mouse' || e.button !== 0" in html)
     ok &= check("拖动阈值 5px",
                 "Math.abs(dx) > 5" in html)
+    down_src = html.split("bar.addEventListener('pointerdown'")[1].split("bar.addEventListener('pointermove'")[0]
+    move_src = html.split("bar.addEventListener('pointermove'")[1].split("bar.addEventListener('pointerup'")[0]
+    ok &= check("v5.21：pointerdown 里不调 setPointerCapture（否则 click 落不到芯片上）",
+                "setPointerCapture" not in down_src)
+    ok &= check("v5.21：超过 5px 才捕获一次",
+                "if (!moved) { try { bar.setPointerCapture(e.pointerId); } catch (_) {} }" in move_src)
     ok &= check("拖后 click 在捕获阶段拦掉",
                 "bar.addEventListener('click', (e) => {" in html
                 and "e.preventDefault(); e.stopPropagation(); moved = false;" in html)
@@ -76,8 +89,8 @@ def test_frontend_strings():
     script_closes = [i for i, ln in enumerate(lines) if "</script>" in ln]
     ok &= check("主 <script> 块行号：最后一个 <script> 在 1673 行",
                 script_opens and script_opens[-1] + 1 == 1673)
-    ok &= check("主 </script> 在 6379 行",
-                script_closes and script_closes[-1] + 1 == 6379)
+    ok &= check("主 </script> 在 6383 行",
+                script_closes and script_closes[-1] + 1 == 6383)
     script = "\n".join(lines[script_opens[-1] + 1:script_closes[-1]])
     with open("/tmp/test_v520_main_script.js", "w", encoding="utf-8") as f:
         f.write(script)
@@ -109,11 +122,12 @@ def test_drag_logic_node():
     harness = """
 const listeners = {};
 const cls = new Set();
+let captureCalls = 0;
 const bar = {
   scrollLeft: 0,
   classList: { add(c){cls.add(c)}, remove(c){cls.delete(c)}, contains(c){return cls.has(c)} },
   addEventListener(type, fn){ (listeners[type] = listeners[type] || []).push(fn); },
-  setPointerCapture(){},
+  setPointerCapture(){ captureCalls++; },
 };
 const document = { getElementById: (id) => id === 'category-tabs-container' ? bar : null };
 %s
@@ -132,8 +146,13 @@ function eq(name, got, want) {
 }
 // 向左拖：scrollLeft 变大（内容向左走）
 fire('pointerdown', { pointerType: 'mouse', button: 0, clientX: 100, pointerId: 1 });
+eq('v5.21：按下时不捕获（click 才能落在芯片上）', captureCalls, 0);
 fire('pointermove', { pointerType: 'mouse', clientX: 60 });
+eq('v5.21：超过 5px 才捕获一次', captureCalls, 1);
 eq('向左拖 40px，scrollLeft = 40', bar.scrollLeft, 40);
+fire('pointermove', { pointerType: 'mouse', clientX: 50 });
+eq('v5.21：再移动不重复捕获', captureCalls, 1);
+eq('继续向左拖，scrollLeft = 50', bar.scrollLeft, 50);
 eq('拖动中加 dragging 样式', cls.has('dragging'), true);
 fire('pointerup', {});
 eq('松开后 dragging 样式去掉', cls.has('dragging'), false);
@@ -142,7 +161,7 @@ eq('拖动后的 click 被拦掉', ev.prevented && ev.stopped, true);
 // 向右拖：scrollLeft 变小
 fire('pointerdown', { pointerType: 'mouse', button: 0, clientX: 100, pointerId: 1 });
 fire('pointermove', { pointerType: 'mouse', clientX: 150 });
-eq('向右拖 50px，scrollLeft = 40 - 50 = -10（浏览器里会夹到 0）', bar.scrollLeft, -10);
+eq('向右拖 50px，scrollLeft = 50 - 50 = 0', bar.scrollLeft, 0);
 fire('pointerup', {});
 clickEvent();
 // 3px 小移动：不算拖动，不滚动，不拦 click
@@ -154,11 +173,13 @@ eq('3px 小移动不加 dragging', cls.has('dragging'), false);
 fire('pointerup', {});
 ev = clickEvent();
 eq('小移动后的 click 不拦（照常点芯片）', ev.prevented === false && ev.stopped === false, true);
-// 不拖直接点：不拦
+// 不拖直接点：不拦，且全程不捕获
+let capBefore = captureCalls;
 fire('pointerdown', { pointerType: 'mouse', button: 0, clientX: 100, pointerId: 1 });
 fire('pointerup', {});
 ev = clickEvent();
 eq('直接点芯片不拦', ev.prevented === false && ev.stopped === false, true);
+eq('v5.21：直接点芯片全程不捕获', captureCalls, capBefore);
 // touch 按下：不进拖拽
 bar.scrollLeft = 0;
 fire('pointerdown', { pointerType: 'touch', button: 0, clientX: 100, pointerId: 2 });
@@ -184,7 +205,7 @@ process.exit(failed ? 1 : 0);
     print(proc.stdout, end="", flush=True)
     if proc.stderr:
         print(proc.stderr, end="", flush=True)
-    ok &= check("node 实跑 initCategoryBarDrag v5.20 12 例全过", proc.returncode == 0)
+    ok &= check("node 实跑 initCategoryBarDrag v5.21 16 例全过", proc.returncode == 0)
     return ok
 
 

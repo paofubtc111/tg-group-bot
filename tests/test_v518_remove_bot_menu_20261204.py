@@ -26,7 +26,7 @@ index.html 改动反向还原（git apply -R），再删底部菜单：
 1. 前端静态：HUB_MODULES 共 28 条（v5.19 起面板去掉机器人欢迎语，底部菜单仍不在）、有 bottom-buttons、无 bot-menu；
    面板 HTML 里没有 view-bot-menu 视图、没有 populateBotMenuForm /
    saveBotMenu / bm* 函数、allViews 里没有它；主 <script> 块行号
-   1673–6379，node --check 通过。
+   1673–6383，node --check 通过。
 2. node 实跑真实的 renderHubCards：默认视图 28 个卡片、底部按钮在、
    底部菜单不在；搜“底部菜单”找不到卡片；收藏里有 bot-menu 旧行时
    不崩、28 个卡片都在。
@@ -85,8 +85,8 @@ def test_frontend_strings():
     script_closes = [i for i, ln in enumerate(lines) if "</script>" in ln]
     ok &= check("主 <script> 块行号：最后一个 <script> 在 1673 行",
                 script_opens and script_opens[-1] + 1 == 1673)
-    ok &= check("主 </script> 在 6379 行",
-                script_closes and script_closes[-1] + 1 == 6379)
+    ok &= check("主 </script> 在 6383 行",
+                script_closes and script_closes[-1] + 1 == 6383)
     script = "\n".join(lines[script_opens[-1] + 1:script_closes[-1]])
     with open("/tmp/test_v518_main_script.js", "w", encoding="utf-8") as f:
         f.write(script)

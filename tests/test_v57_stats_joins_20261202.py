@@ -16,7 +16,7 @@
 3. 前端：统计页最后两卡的 data-tx 与 id 换成新键/新 id；renderDashboard
    从 d.joins_yesterday / d.joins_7d 填值，不再碰 dash-signins-today /
    dash-verifications-today；主 <script> 块行号未动（v5.7 时 1729–6803，本次改动
-   全部是原地替换，零净增行；v5.13 图片回退与预加载后移至 1673–6379），node --check 通过。
+   全部是原地替换，零净增行；v5.13 图片回退与预加载后移至 1673–6383），node --check 通过。
 """
 import asyncio
 import os
@@ -164,8 +164,8 @@ async def test_frontend_cards():
     script_closes = [i for i, ln in enumerate(lines) if "</script>" in ln]
     ok &= check("主 <script> 块行号：最后一个 <script> 在 1673 行（v5.8 后移位）",
                 script_opens and script_opens[-1] + 1 == 1673)
-    ok &= check("主 </script> 在 6379 行",
-                script_closes and script_closes[-1] + 1 == 6379)
+    ok &= check("主 </script> 在 6383 行",
+                script_closes and script_closes[-1] + 1 == 6383)
     script = "\n".join(lines[script_opens[-1] + 1:script_closes[-1]])
     with open("/tmp/test_v57_main_script.js", "w", encoding="utf-8") as f:
         f.write(script)

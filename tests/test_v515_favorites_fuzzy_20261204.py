@@ -24,7 +24,7 @@ pao 2026-12-04 四点要求（1b/2a/3b/4b）一次发版：
    DB 播种后 fuzzy.captcha 含“验证进群”；旧默认值被安全改写、pao 改过的值不动。
 3. 前端静态：分类栏容器有 pan-x/惯性滚动；.chip 不收缩；“⭐️我的收藏”芯片在；
    卡片有星星按钮（v5.16 改成卡片外的独立按钮）；toggleFavorite 与
-   moduleMatchesSearch 已定义；占位符属性已换；主 <script> 块行号 1673–6379，
+   moduleMatchesSearch 已定义；占位符属性已换；主 <script> 块行号 1673–6383，
    node --check 通过。
 4. node 实跑真实的 moduleMatchesSearch + HUB_MODULES + 内嵌字典：
    “验证进群”→captcha；“娱乐功能”→运势/抽奖/竞猜/骰子；“敏感词”→moderation；
@@ -262,8 +262,8 @@ def test_frontend_strings():
     script_closes = [i for i, ln in enumerate(lines) if "</script>" in ln]
     ok &= check("主 <script> 块行号：最后一个 <script> 在 1673 行",
                 script_opens and script_opens[-1] + 1 == 1673)
-    ok &= check("主 </script> 在 6379 行",
-                script_closes and script_closes[-1] + 1 == 6379)
+    ok &= check("主 </script> 在 6383 行",
+                script_closes and script_closes[-1] + 1 == 6383)
     script = "\n".join(lines[script_opens[-1] + 1:script_closes[-1]])
     with open("/tmp/test_v515_main_script.js", "w", encoding="utf-8") as f:
         f.write(script)

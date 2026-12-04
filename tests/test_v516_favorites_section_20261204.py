@@ -23,7 +23,7 @@ pao 2026-12-04 18:40 对 v5.15 的三点反馈（带截图）：
 1. 前端静态：.chip 有 touch-action: pan-x；容器 overscroll-behavior: none；
    星星是独立 button（卡片外、absolute 定位、pr-16）；renderHubCards 有
    收藏分区逻辑（__favorites__ + hub.chip_favorites 表头）；主 <script> 块
-   行号 1673–6379，node --check 通过。
+   行号 1673–6383，node --check 通过。
 2. node 实跑真实的 renderHubCards + HUB_MODULES + 内嵌字典（DOM 打桩）：
    默认视图有收藏时分区在安全防护之前、收藏卡片只出现一次、下面分类里
    不重复；无收藏时无分区；“⭐️我的收藏”筛选与搜索、分类筛选时无分区；
@@ -84,8 +84,8 @@ def test_frontend_strings():
     script_closes = [i for i, ln in enumerate(lines) if "</script>" in ln]
     ok &= check("主 <script> 块行号：最后一个 <script> 在 1673 行",
                 script_opens and script_opens[-1] + 1 == 1673)
-    ok &= check("主 </script> 在 6379 行",
-                script_closes and script_closes[-1] + 1 == 6379)
+    ok &= check("主 </script> 在 6383 行",
+                script_closes and script_closes[-1] + 1 == 6383)
     script = "\n".join(lines[script_opens[-1] + 1:script_closes[-1]])
     with open("/tmp/test_v516_main_script.js", "w", encoding="utf-8") as f:
         f.write(script)
