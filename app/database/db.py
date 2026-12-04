@@ -590,6 +590,12 @@ _NEW_TABLES: tuple[str, ...] = (
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         UNIQUE(owner_user_id, profile_name)
     )""",
+    """CREATE TABLE IF NOT EXISTS user_favorites (
+        user_id BIGINT NOT NULL,
+        module_id TEXT NOT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (user_id, module_id)
+    )""",
 )
 
 

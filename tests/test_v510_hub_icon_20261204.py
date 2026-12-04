@@ -7,11 +7,11 @@
 
 覆盖：
 1. 面板文字：新增 hub.icon，默认值 🛡️，group_label 与 hub.title 一致
-   （中枢）；种子与内嵌字典一致，两边各 685 个 key（684 + 1）。
-2. DB 播种：init_db 后 panel_texts 里 hub.icon 值为 🛡️，全表共 685 行。
+   （中枢）；种子与内嵌字典一致，两边各 718 个 key（684 + 1）。
+2. DB 播种：init_db 后 panel_texts 里 hub.icon 值为 🛡️，全表共 718 行。
 3. 前端：头部盾牌 div 带 id="hub-header-icon"；applyPanelTexts 里用
    hubIconHtml() 渲染中枢图标；#hub-header-icon img 有样式（图片铺满
-   36px 圆角方块）；主 <script> 块行号 1744–6884，node --check 通过。
+   36px 圆角方块）；主 <script> 块行号 1754–6949，node --check 通过。
 4. 渲染逻辑（node 实跑从 index.html 抽出的真实 tx / escapeHtml /
    hubIconHtml）：emoji 值原样出；http/https 值渲染成 <img>；库里没
    key 回退 🛡️；值为空串也回退 🛡️；URL 里的 & 被转义。
@@ -54,14 +54,14 @@ def test_panel_texts_hub_icon():
                 == DEFAULT_PANEL_TEXTS["hub.title"]["group_label"])
     ok &= check("hub.icon 在 index.html 内嵌字典里且值一致",
                 '"hub.icon": "🛡️"' in html)
-    ok &= check("DEFAULT_PANEL_TEXTS 共 685 个 key",
-                len(DEFAULT_PANEL_TEXTS) == 685)
+    ok &= check("DEFAULT_PANEL_TEXTS 共 718 个 key",
+                len(DEFAULT_PANEL_TEXTS) == 718)
     inline_keys = re.findall(r'"([A-Za-z0-9_.\-]+)": "',
                              html[html.index("const DEFAULT_PANEL_TEXTS = {"):
                                   html.index("};", html.index(
                                       "const DEFAULT_PANEL_TEXTS = {"))])
-    ok &= check("index.html 内嵌字典共 685 个 key 且与种子集合一致",
-                len(inline_keys) == 685
+    ok &= check("index.html 内嵌字典共 718 个 key 且与种子集合一致",
+                len(inline_keys) == 718
                 and set(inline_keys) == set(DEFAULT_PANEL_TEXTS))
     ok &= check("30 个 mod.*.icon 不变（仍是 30 个）",
                 len([k for k in DEFAULT_PANEL_TEXTS
@@ -86,8 +86,8 @@ async def test_db_seeding():
         total = await db.fetch("SELECT COUNT(*) AS n FROM panel_texts")
     ok &= check("init_db 播种后库里 hub.icon 值为 🛡️",
                 len(rows) == 1 and rows[0]["text"] == "🛡️")
-    ok &= check("init_db 播种后 panel_texts 全表共 685 行",
-                total[0]["n"] == 685)
+    ok &= check("init_db 播种后 panel_texts 全表共 718 行",
+                total[0]["n"] == 718)
     return ok
 
 
@@ -115,10 +115,10 @@ def test_frontend_render():
                 "${moduleIconHtml(item)}" in html)
     script_opens = [i for i, ln in enumerate(lines) if "<script>" in ln]
     script_closes = [i for i, ln in enumerate(lines) if "</script>" in ln]
-    ok &= check("主 <script> 块行号：最后一个 <script> 在 1744 行",
-                script_opens and script_opens[-1] + 1 == 1744)
-    ok &= check("主 </script> 在 6884 行",
-                script_closes and script_closes[-1] + 1 == 6884)
+    ok &= check("主 <script> 块行号：最后一个 <script> 在 1754 行",
+                script_opens and script_opens[-1] + 1 == 1754)
+    ok &= check("主 </script> 在 6949 行",
+                script_closes and script_closes[-1] + 1 == 6949)
     script = "\n".join(lines[script_opens[-1] + 1:script_closes[-1]])
     with open("/tmp/test_v510_main_script.js", "w", encoding="utf-8") as f:
         f.write(script)

@@ -56,6 +56,15 @@ CREATE TABLE IF NOT EXISTS global_config_profiles (
     UNIQUE(owner_user_id, profile_name)
 );
 
+-- 2c. 我的收藏表 (v5.15：面板功能卡片的星星收藏，按 Telegram 账号存，换设备还在；
+--    module_id 是 HUB_MODULES 的 id，全 30 个功能都能收藏)
+CREATE TABLE IF NOT EXISTS user_favorites (
+    user_id BIGINT NOT NULL,
+    module_id TEXT NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, module_id)
+);
+
 -- 3. 入群验证配置表
 CREATE TABLE IF NOT EXISTS group_captcha_settings (
     group_id BIGINT PRIMARY KEY,

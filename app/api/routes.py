@@ -1467,6 +1467,70 @@ async def api_upload_panel_icon(
             "compressed": compressed, "bytes": len(content)}
 
 
+# ==================== v5.15 我的收藏（按 Telegram 账号存） ====================
+# 面板首页功能卡片的星星收藏：GET 读自己的收藏列表，POST 开/关某一功能的收藏。
+# 只认 Telegram initData 的用户本人（get_current_user）；X-Admin-Token 没有
+# 对应的用户身份，收藏必须按账号存，所以不走 _dual_auth。
+# module_id 只接受 HUB_MODULES 的 30 个 id，其他值 400，防垃圾行进库。
+
+_FAVORITE_MODULE_IDS = frozenset({
+    "moderation", "captcha", "blacklist", "welcome", "whitelist",
+    "forcesub", "keywords", "scheduled", "messages", "members",
+    "stats", "llm", "ai-news", "bot-welcome", "fortune",
+    "templates", "emergency", "logs", "portability", "points",
+    "redemptions", "lotteries", "guesses", "dice", "rotating-ads",
+    "invites", "lockdowns", "misc", "bottom-buttons", "bot-menu",
+})
+
+
+class FavoritePayload(BaseModel):
+    module_id: str
+    favorite: bool
+
+
+async def _list_user_favorites(db, uid: int) -> list[str]:
+    rows = await db.fetch(
+        "SELECT module_id FROM user_favorites WHERE user_id = ?"
+        " ORDER BY created_at ASC, module_id ASC",
+        (uid,),
+    )
+    return [r["module_id"] for r in rows]
+
+
+@api_router.get("/api/user/favorites")
+async def api_get_user_favorites(user: dict = Depends(get_current_user)) -> dict:
+    """读当前 Telegram 用户收藏的功能模块 id 列表（按收藏时间排序）。"""
+    uid = int(user["id"])
+    async with get_db() as db:
+        favorites = await _list_user_favorites(db, uid)
+    return {"status": "ok", "favorites": favorites}
+
+
+@api_router.post("/api/user/favorites")
+async def api_set_user_favorite(
+    payload: FavoritePayload, user: dict = Depends(get_current_user)
+) -> dict:
+    """开/关一个功能模块的收藏；返回更新后的完整收藏列表。"""
+    uid = int(user["id"])
+    module_id = (payload.module_id or "").strip()
+    if module_id not in _FAVORITE_MODULE_IDS:
+        raise HTTPException(status_code=400, detail="未知的功能模块")
+    async with get_db() as db:
+        if payload.favorite:
+            await db.execute(
+                "INSERT OR IGNORE INTO user_favorites (user_id, module_id)"
+                " VALUES (?, ?)",
+                (uid, module_id),
+            )
+        else:
+            await db.execute(
+                "DELETE FROM user_favorites WHERE user_id = ? AND module_id = ?",
+                (uid, module_id),
+            )
+        favorites = await _list_user_favorites(db, uid)
+    return {"status": "ok", "favorites": favorites}
+
+
 # ==================== 5. 内容安全审计与敏感词 ====================
 
 

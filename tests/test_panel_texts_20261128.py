@@ -120,9 +120,9 @@ async def main():
     check("种子条目数 > 500", len(DEFAULT_PANEL_TEXTS) > 500)
     check("中枢标题种子与线上一致",
           DEFAULT_PANEL_TEXTS["hub.title"]["text"] == "群管与 AI 控制中枢")
-    check("搜索 placeholder 种子与线上一致",
+    check("搜索 placeholder 种子与线上一致（v5.15 泛匹配说明）",
           DEFAULT_PANEL_TEXTS["hub.search_placeholder"]["text"]
-          == "搜索功能模块（如：敏感词、算术验证、欢迎模板、Ollama、锁群、导出）...")
+          == "搜索功能模块（可以泛匹配关键词，如验证进群、娱乐功能等）...")
     check("占位符种子齐全（{mention}/{group_title}）",
           panel_text_placeholders(
               DEFAULT_PANEL_TEXTS["ui.templates.ph03"]["text"])

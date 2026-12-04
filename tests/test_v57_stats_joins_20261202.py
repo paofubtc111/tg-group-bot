@@ -12,11 +12,11 @@
    joins_today 口径不动；signins_today / verifications_today 字段仍在
    （只是看板卡片不再展示）。
 2. 面板文字：新增 ui.stats.text11（昨日进群）、ui.stats.text12（7天进群），
-   种子与内嵌字典一致，两边各 685 个 key。
+   种子与内嵌字典一致，两边各 718 个 key。
 3. 前端：统计页最后两卡的 data-tx 与 id 换成新键/新 id；renderDashboard
    从 d.joins_yesterday / d.joins_7d 填值，不再碰 dash-signins-today /
    dash-verifications-today；主 <script> 块行号未动（v5.7 时 1729–6803，本次改动
-   全部是原地替换，零净增行；v5.13 图片回退与预加载后移至 1744–6884），node --check 通过。
+   全部是原地替换，零净增行；v5.13 图片回退与预加载后移至 1754–6949），node --check 通过。
 """
 import asyncio
 import os
@@ -132,14 +132,14 @@ async def test_panel_texts():
                     for k, v in new_keys.items()))
     ok &= check("2 个新键在 index.html 内嵌字典里与种子一致",
                 all(f'"{k}": "{v}"' in html for k, v in new_keys.items()))
-    ok &= check("DEFAULT_PANEL_TEXTS 共 685 个 key",
-                len(DEFAULT_PANEL_TEXTS) == 685)
+    ok &= check("DEFAULT_PANEL_TEXTS 共 718 个 key",
+                len(DEFAULT_PANEL_TEXTS) == 718)
     inline_keys = re.findall(r'"([A-Za-z0-9_.\-]+)": "',
                              html[html.index("const DEFAULT_PANEL_TEXTS = {"):
                                   html.index("};", html.index(
                                       "const DEFAULT_PANEL_TEXTS = {"))])
-    ok &= check("index.html 内嵌字典共 685 个 key 且与种子集合一致",
-                len(inline_keys) == 685
+    ok &= check("index.html 内嵌字典共 718 个 key 且与种子集合一致",
+                len(inline_keys) == 718
                 and set(inline_keys) == set(DEFAULT_PANEL_TEXTS))
     return ok
 
@@ -162,10 +162,10 @@ async def test_frontend_cards():
                 and "dash-verifications-today" not in html)
     script_opens = [i for i, ln in enumerate(lines) if "<script>" in ln]
     script_closes = [i for i, ln in enumerate(lines) if "</script>" in ln]
-    ok &= check("主 <script> 块行号：最后一个 <script> 在 1744 行（v5.8 后移位）",
-                script_opens and script_opens[-1] + 1 == 1744)
-    ok &= check("主 </script> 在 6884 行",
-                script_closes and script_closes[-1] + 1 == 6884)
+    ok &= check("主 <script> 块行号：最后一个 <script> 在 1754 行（v5.8 后移位）",
+                script_opens and script_opens[-1] + 1 == 1754)
+    ok &= check("主 </script> 在 6949 行",
+                script_closes and script_closes[-1] + 1 == 6949)
     script = "\n".join(lines[script_opens[-1] + 1:script_closes[-1]])
     with open("/tmp/test_v57_main_script.js", "w", encoding="utf-8") as f:
         f.write(script)
