@@ -141,6 +141,12 @@
       border-color: transparent;
       color: var(--md-on-secondary-container);
     }
+    /* v5.20：电脑端分类栏也能按住拖——鼠标拖拽横向滚动（手机端本来就
+       能手指滑动）。抓手光标提示可拖，拖动时变成抓紧的手，拖动中禁选
+       文字，免得拖一下选中一串芯片文字 */
+    #category-tabs-container, #category-tabs-container .chip { cursor: grab; }
+    #category-tabs-container.dragging, #category-tabs-container.dragging .chip { cursor: grabbing; }
+    #category-tabs-container.dragging { user-select: none; }
     /* M3 列表行：surface 底、细分隔、图标 tonal 容器 */
     .hub-card {
       background: var(--md-surface-container-low);
@@ -2907,6 +2913,41 @@
       renderHubCards();
     }
 
+    // v5.20：电脑端分类栏鼠标拖拽横向滚动。手机端手指滑动本来就是原生
+    // 的，这里只接管 mouse（pointerType === 'mouse'，左键）。按住拖动
+    // 超过 5px 才算拖动：拖动时改 scrollLeft 并加 dragging 样式（抓紧
+    // 的手 + 禁选文字），松开后那次 click 是拖动的收尾，在捕获阶段拦
+    // 掉，不触发芯片的 filterHubByCategory；小幅度点按（≤5px）照常点芯片。
+    function initCategoryBarDrag() {
+      const bar = document.getElementById('category-tabs-container');
+      if (!bar) return;
+      let downX = 0, startLeft = 0, dragging = false, moved = false;
+      bar.addEventListener('pointerdown', (e) => {
+        if (e.pointerType !== 'mouse' || e.button !== 0) return;
+        downX = e.clientX; startLeft = bar.scrollLeft;
+        dragging = true; moved = false;
+        try { bar.setPointerCapture(e.pointerId); } catch (_) {}
+      });
+      bar.addEventListener('pointermove', (e) => {
+        if (!dragging) return;
+        const dx = e.clientX - downX;
+        if (Math.abs(dx) > 5) {
+          moved = true;
+          bar.classList.add('dragging');
+          bar.scrollLeft = startLeft - dx;
+        }
+      });
+      const endDrag = () => {
+        dragging = false;
+        bar.classList.remove('dragging');
+      };
+      bar.addEventListener('pointerup', endDrag);
+      bar.addEventListener('pointercancel', endDrag);
+      bar.addEventListener('click', (e) => {
+        if (moved) { e.preventDefault(); e.stopPropagation(); moved = false; }
+      }, true);
+    }
+
     // v5.15：我的收藏——点卡片右上角的星星开/关收藏，存账号（后端
     // user_favorites 表），换设备还在；先本地改+重渲染，再写后端，
     // 写失败回滚并提示。
@@ -3202,6 +3243,7 @@
       }
 
       initTplContentEditor();
+      initCategoryBarDrag();
     }
 
     async function refreshAllGroupData() {
