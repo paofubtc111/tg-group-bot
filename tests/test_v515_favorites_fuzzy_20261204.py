@@ -23,8 +23,8 @@ pao 2026-12-04 四点要求（1b/2a/3b/4b）一次发版：
    toast.fav_failed 值正确；占位符新值；SAFE_UPDATES 有占位符条目；
    DB 播种后 fuzzy.captcha 含“验证进群”；旧默认值被安全改写、pao 改过的值不动。
 3. 前端静态：分类栏容器有 pan-x/惯性滚动；.chip 不收缩；“⭐️我的收藏”芯片在；
-   卡片有星星 span（stopPropagation + toggleFavorite）；toggleFavorite 与
-   moduleMatchesSearch 已定义；占位符属性已换；主 <script> 块行号 1754–6949，
+   卡片有星星按钮（v5.16 改成卡片外的独立按钮）；toggleFavorite 与
+   moduleMatchesSearch 已定义；占位符属性已换；主 <script> 块行号 1762–6971，
    node --check 通过。
 4. node 实跑真实的 moduleMatchesSearch + HUB_MODULES + 内嵌字典：
    “验证进群”→captcha；“娱乐功能”→运势/抽奖/竞猜/骰子；“敏感词”→moderation；
@@ -233,8 +233,8 @@ def test_frontend_strings():
                 "touch-action: pan-x" in html)
     ok &= check("分类栏容器 -webkit-overflow-scrolling: touch",
                 "-webkit-overflow-scrolling: touch" in html)
-    ok &= check("分类栏容器 overscroll-behavior-x: contain",
-                "overscroll-behavior-x: contain" in html)
+    ok &= check("分类栏容器 overscroll-behavior: none（v5.16 行滑到头不传给整页）",
+                "overscroll-behavior: none" in html)
     ok &= check("分类栏滑动不显示滚动条（TG 文件夹式）",
                 "#category-tabs-container::-webkit-scrollbar" in html
                 and "width: 0; height: 0" in html)
@@ -243,9 +243,10 @@ def test_frontend_strings():
     ok &= check("“⭐️我的收藏”芯片在分类栏（data-cat=favorites）",
                 'data-cat="favorites"' in html
                 and 'data-tx="hub.chip_favorites"' in html)
-    ok &= check("卡片星星 span：stopPropagation + toggleFavorite，不进详情",
-                "event.stopPropagation();toggleFavorite(" in html
-                and 'class="fav-star' in html)
+    ok &= check("卡片星星是卡片外的独立按钮（v5.16，不嵌在卡片 button 里）",
+                '<button type="button" class="fav-star' in html
+                and "onclick=\"toggleFavorite(" in html
+                and "event.stopPropagation();toggleFavorite(" not in html)
     ok &= check("toggleFavorite 已定义", "async function toggleFavorite(" in html)
     ok &= check("moduleMatchesSearch 已定义",
                 "function moduleMatchesSearch(" in html)
@@ -259,10 +260,10 @@ def test_frontend_strings():
                 "tx('fuzzy.' + item.id)" in html)
     script_opens = [i for i, ln in enumerate(lines) if "<script>" in ln]
     script_closes = [i for i, ln in enumerate(lines) if "</script>" in ln]
-    ok &= check("主 <script> 块行号：最后一个 <script> 在 1754 行",
-                script_opens and script_opens[-1] + 1 == 1754)
-    ok &= check("主 </script> 在 6949 行",
-                script_closes and script_closes[-1] + 1 == 6949)
+    ok &= check("主 <script> 块行号：最后一个 <script> 在 1762 行",
+                script_opens and script_opens[-1] + 1 == 1762)
+    ok &= check("主 </script> 在 6971 行",
+                script_closes and script_closes[-1] + 1 == 6971)
     script = "\n".join(lines[script_opens[-1] + 1:script_closes[-1]])
     with open("/tmp/test_v515_main_script.js", "w", encoding="utf-8") as f:
         f.write(script)
