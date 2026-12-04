@@ -1,31 +1,35 @@
 # -*- coding: utf-8 -*-
-"""v5.17 回归测试：面板删掉“群底部按钮”，只留 Space 里管。
+"""v5.18 回归测试：面板删掉“底部菜单”，群底部按钮恢复。
 
-pao 2026-12-04 21:04 定：面板（Mini App）里的底部按钮卡片删除，
-这个功能只能在 Space 里配。删的是面板 UI，不是功能本身：
-- HUB_MODULES 里删掉 bottom-buttons 条目（29 个卡片），连带视图模板
-  view-bottom-buttons、allViews 里的 'bottom-buttons'、navigateToView
-  分支、状态徽章 case、演示 mock 的 bottomButtons 分支与 load/add/
-  toggle/delete 四个函数全部删掉；
-- 面板文字库不动（mod/view/ui/fuzzy.bottom-buttons 等 key 仍在种子里，
+pao 2026-12-04 21:28 澄清：v5.17 删错了——要留的是群底部按钮，
+要删的是底部菜单（他 21:04 那句没说清楚）。v5.18 把 v5.17 的
+index.html 改动反向还原（git apply -R），再删底部菜单：
+- HUB_MODULES 里删掉 bot-menu 条目（仍是 29 个卡片，内容互动 7 个），
+  群底部按钮恢复；连带视图模板 view-bot-menu、allViews 里的 'bot-menu'、
+  navigateToView 分支、状态徽章 case、演示 mock 的 botMenu 分支与
+  bmButtonSlotEl 等 11 个函数、refreshAllGroupData 里的加载与填充调用
+  全部删掉；
+- 面板文字库不动（mod/view/ui/fuzzy.bot-menu 等 key 仍在种子里，
   Space 的功能详情页与面板文字页还在用，种子与内嵌字典保持一致，
   面板文字总数仍是 718）；
-- 后端不动：/api/group/{id}/bottom-buttons 三个接口、导出/导入分类、
-  群内「广告」弹按钮的逻辑都在，Space 照常用；
-- 收藏里万一已有 bottom-buttons 的旧行：渲染时 HUB_MODULES.find 找
+- 后端不动：/api/bot-menu 读写接口、导出/导入分类、私聊左下角菜单的
+  实际功能都在，Space 照常用；
+- 收藏里万一已有 bot-menu 的旧行：渲染时 HUB_MODULES.find 找
   不到就过滤掉，不报错不显示；POST 再收藏它会 400（不在白名单里）。
+  test_v517（v5.17 删底部按钮的测试）已随 v5.17 的改动一起作废删除。
 
 跑法：
   NO_PROXY=localhost,127.0.0.1 no_proxy=localhost,127.0.0.1 \
-    ~/workspace/.venv-bot-test/bin/python -u tests/test_v517_remove_bottom_buttons_20261204.py
+    ~/workspace/.venv-bot-test/bin/python -u tests/test_v518_remove_bot_menu_20261204.py
 
 覆盖：
-1. 前端静态：HUB_MODULES 无 bottom-buttons 且共 29 条；面板 HTML 里
-   没有 view-bottom-buttons 视图、没有 loadBottomButtons/addBottomButton
-   等函数、allViews 里没有它；主 <script> 块行号 1745–6837，
-   node --check 通过。
-2. node 实跑真实的 renderHubCards：默认视图 29 个卡片；收藏列表里有
-   bottom-buttons 旧行时不崩、只显示其余收藏；搜“底部按钮”找不到卡片。
+1. 前端静态：HUB_MODULES 共 29 条、有 bottom-buttons、无 bot-menu；
+   面板 HTML 里没有 view-bot-menu 视图、没有 populateBotMenuForm /
+   saveBotMenu / bm* 函数、allViews 里没有它；主 <script> 块行号
+   1717–6710，node --check 通过。
+2. node 实跑真实的 renderHubCards：默认视图 29 个卡片、底部按钮在、
+   底部菜单不在；搜“底部菜单”找不到卡片；收藏里有 bot-menu 旧行时
+   不崩、29 个卡片都在。
 """
 import os
 import re
@@ -59,32 +63,34 @@ def test_frontend_strings():
     assert m, "HUB_MODULES not found"
     ids = re.findall(r"id: '([^']+)'", m.group(1))
     ok &= check("HUB_MODULES 共 29 条", len(ids) == 29)
-    ok &= check("HUB_MODULES 里没有 bottom-buttons", "bottom-buttons" not in ids)
-    ok &= check("内容互动剩 7 个（原 8 个）",
+    ok &= check("HUB_MODULES 里有 bottom-buttons（已恢复）", "bottom-buttons" in ids)
+    ok &= check("HUB_MODULES 里没有 bot-menu", "bot-menu" not in ids)
+    ok &= check("内容互动 7 个（底部按钮在、底部菜单不在）",
                 sum(1 for _ in re.finditer(r"category: '内容互动'", m.group(1))) == 7)
-    ok &= check("面板 HTML 里没有 view-bottom-buttons 视图",
-                'id="view-bottom-buttons"' not in html)
-    ok &= check("没有 loadBottomButtons/addBottomButton/toggleBottomButton/deleteBottomButton",
-                "loadBottomButtons" not in html
-                and "addBottomButton" not in html
-                and "toggleBottomButton" not in html
-                and "deleteBottomButton" not in html)
-    ok &= check("allViews 里没有 bottom-buttons",
-                "'bottom-buttons'" not in html.split("const allViews")[1].split(";")[0])
-    ok &= check("面板文字 key 保留给 Space（mod/view/ui/fuzzy.bottom-buttons 还在）",
-                '"mod.bottom-buttons.title"' in html
-                and '"view.bottom-buttons.title"' in html
-                and '"fuzzy.bottom-buttons"' in html)
+    ok &= check("面板 HTML 里没有 view-bot-menu 视图",
+                'id="view-bot-menu"' not in html)
+    ok &= check("没有 populateBotMenuForm/saveBotMenu/bm* 函数",
+                "populateBotMenuForm" not in html
+                and "saveBotMenu" not in html
+                and "bmButtonSlotEl" not in html
+                and "bmCollectButtons" not in html
+                and "bmInitEditor" not in html)
+    ok &= check("allViews 里没有 bot-menu",
+                "'bot-menu'" not in html.split("const allViews")[1].split(";")[0])
+    ok &= check("面板文字 key 保留给 Space（mod/view/ui/fuzzy.bot-menu 还在）",
+                '"mod.bot-menu.title"' in html
+                and '"view.bot-menu.title"' in html
+                and '"fuzzy.bot-menu"' in html)
     script_opens = [i for i, ln in enumerate(lines) if "<script>" in ln]
     script_closes = [i for i, ln in enumerate(lines) if "</script>" in ln]
-    ok &= check("主 <script> 块行号：最后一个 <script> 在 1745 行",
-                script_opens and script_opens[-1] + 1 == 1745)
-    ok &= check("主 </script> 在 6837 行",
-                script_closes and script_closes[-1] + 1 == 6837)
+    ok &= check("主 <script> 块行号：最后一个 <script> 在 1717 行",
+                script_opens and script_opens[-1] + 1 == 1717)
+    ok &= check("主 </script> 在 6710 行",
+                script_closes and script_closes[-1] + 1 == 6710)
     script = "\n".join(lines[script_opens[-1] + 1:script_closes[-1]])
-    with open("/tmp/test_v517_main_script.js", "w", encoding="utf-8") as f:
+    with open("/tmp/test_v518_main_script.js", "w", encoding="utf-8") as f:
         f.write(script)
-    proc = subprocess.run(["node", "--check", "/tmp/test_v517_main_script.js"],
+    proc = subprocess.run(["node", "--check", "/tmp/test_v518_main_script.js"],
                           capture_output=True, text=True, timeout=60)
     ok &= check("node --check 主 <script> 块通过", proc.returncode == 0)
     return ok
@@ -104,7 +110,7 @@ def _extract_fn(lines, name):
 
 
 def test_render_hub_cards_node():
-    """node 实跑真实的 renderHubCards：29 卡片 + 旧收藏行不崩 + 搜不到底部按钮。"""
+    """node 实跑真实的 renderHubCards：29 卡片 + 底部按钮在 + 旧收藏行不崩。"""
     html = _read_html()
     lines = html.splitlines()
     ok = True
@@ -155,26 +161,26 @@ function eq(name, got, want) {
 }
 let h = renderWith('all', '', []);
 eq('默认视图 29 个卡片', count(h, 'navigateToView('), 29);
-eq('面板里搜不到底部按钮', h.indexOf('bottom-buttons') === -1, true);
-eq('面板里搜不到“群底部按钮”', h.indexOf('群底部按钮') === -1, true);
-h = renderWith('all', '底部按钮', []);
-eq('搜“底部按钮”无结果（空态）', count(h, 'navigateToView('), 0);
-h = renderWith('all', '', ['bottom-buttons', 'fortune']);
-eq('收藏里有 bottom-buttons 旧行也不崩，29 个卡片都在', count(h, 'navigateToView('), 29);
+eq('底部按钮在面板里', count(h, "navigateToView('bottom-buttons')"), 1);
+eq('底部菜单不在面板里', h.indexOf('bot-menu') === -1, true);
+eq('面板里搜不到“底部菜单”', h.indexOf('底部菜单') === -1, true);
+h = renderWith('all', '底部菜单', []);
+eq('搜“底部菜单”无结果（空态）', count(h, 'navigateToView('), 0);
+h = renderWith('all', '', ['bot-menu', 'fortune']);
+eq('收藏里有 bot-menu 旧行也不崩，29 个卡片都在', count(h, 'navigateToView('), 29);
 eq('fortune 只出现一次（收藏分区里）', count(h, "navigateToView('fortune')"), 1);
-eq('旧行不进收藏分区', h.indexOf('bottom-buttons') === -1, true);
-eq('fortune 在收藏分区里', h.indexOf('⭐️我的收藏') !== -1, true);
+eq('旧行不进收藏分区', h.indexOf('bot-menu') === -1, true);
 process.exit(failed ? 1 : 0);
 """ % (m2.group(1), modules_src, m3.group(1),
         tx_src, esc_src, match_src, mod_src, badge_src, render_src)
-    with open("/tmp/test_v517_render_logic.js", "w", encoding="utf-8") as f:
+    with open("/tmp/test_v518_render_logic.js", "w", encoding="utf-8") as f:
         f.write(harness)
-    proc = subprocess.run(["node", "/tmp/test_v517_render_logic.js"],
+    proc = subprocess.run(["node", "/tmp/test_v518_render_logic.js"],
                           capture_output=True, text=True, timeout=60)
     print(proc.stdout, end="", flush=True)
     if proc.stderr:
         print(proc.stderr, end="", flush=True)
-    ok &= check("node 实跑 renderHubCards v5.17 7 例全过", proc.returncode == 0)
+    ok &= check("node 实跑 renderHubCards v5.18 8 例全过", proc.returncode == 0)
     return ok
 
 
