@@ -194,10 +194,10 @@ def test_frontend():
                 and "bottom-group-avatar').textContent" not in html)
     script_opens = [i for i, ln in enumerate(lines) if "<script>" in ln]
     script_closes = [i for i, ln in enumerate(lines) if "</script>" in ln]
-    ok &= check("主 <script> 块行号：最后一个 <script> 在 1717 行",
-                script_opens and script_opens[-1] + 1 == 1717)
-    ok &= check("主 </script> 在 6710 行",
-                script_closes and script_closes[-1] + 1 == 6710)
+    ok &= check("主 <script> 块行号：最后一个 <script> 在 1667 行",
+                script_opens and script_opens[-1] + 1 == 1667)
+    ok &= check("主 </script> 在 6337 行",
+                script_closes and script_closes[-1] + 1 == 6337)
     script = "\n".join(lines[script_opens[-1] + 1:script_closes[-1]])
     with open("/tmp/test_v511_main_script.js", "w", encoding="utf-8") as f:
         f.write(script)

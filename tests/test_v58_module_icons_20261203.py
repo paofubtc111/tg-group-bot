@@ -11,7 +11,7 @@
    （654 + 30）；icon key 的 group_label 与该模块 title/desc 一致。
 2. DB 播种：init_db 后 panel_texts 里 mod.*.icon 共 30 行，值是默认 emoji。
 3. 前端：renderHubCards 用 moduleIconHtml(item) 渲染图标，不再直接插
-   ${item.icon}；.icon-tile img 有样式；主 <script> 块行号 1717–6710，
+   ${item.icon}；.icon-tile img 有样式；主 <script> 块行号 1667–6337，
    node --check 通过。
 4. 渲染逻辑（node 实跑从 index.html 抽出的真实 tx / escapeHtml /
    moduleIconHtml）：emoji 值原样出；http/https 值渲染成 <img>；
@@ -61,7 +61,7 @@ def test_panel_texts_icons():
     html = _read_html()
     mods = _hub_modules(html)
     ok = True
-    ok &= check("HUB_MODULES 共 29 个模块（v5.17 起面板去掉底部按钮）", len(mods) == 29)
+    ok &= check("HUB_MODULES 共 28 个模块（v5.19 起面板去掉机器人欢迎语）", len(mods) == 28)
     icon_keys = {f"mod.{mid}.icon": icon for mid, icon, _, _ in mods}
     ok &= check("30 个 mod.*.icon 都在种子里",
                 all(k in DEFAULT_PANEL_TEXTS for k in icon_keys))
@@ -140,10 +140,10 @@ def test_frontend_render():
                 and "object-fit: cover;" in html)
     script_opens = [i for i, ln in enumerate(lines) if "<script>" in ln]
     script_closes = [i for i, ln in enumerate(lines) if "</script>" in ln]
-    ok &= check("主 <script> 块行号：最后一个 <script> 在 1717 行",
-                script_opens and script_opens[-1] + 1 == 1717)
-    ok &= check("主 </script> 在 6710 行",
-                script_closes and script_closes[-1] + 1 == 6710)
+    ok &= check("主 <script> 块行号：最后一个 <script> 在 1667 行",
+                script_opens and script_opens[-1] + 1 == 1667)
+    ok &= check("主 </script> 在 6337 行",
+                script_closes and script_closes[-1] + 1 == 6337)
     script = "\n".join(lines[script_opens[-1] + 1:script_closes[-1]])
     with open("/tmp/test_v58_main_script.js", "w", encoding="utf-8") as f:
         f.write(script)

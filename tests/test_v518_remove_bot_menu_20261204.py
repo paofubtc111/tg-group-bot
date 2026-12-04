@@ -4,7 +4,7 @@
 pao 2026-12-04 21:28 澄清：v5.17 删错了——要留的是群底部按钮，
 要删的是底部菜单（他 21:04 那句没说清楚）。v5.18 把 v5.17 的
 index.html 改动反向还原（git apply -R），再删底部菜单：
-- HUB_MODULES 里删掉 bot-menu 条目（仍是 29 个卡片，内容互动 7 个），
+- HUB_MODULES 里删掉 bot-menu 条目（v5.18 时 29 个卡片，内容互动 7 个；v5.19 删机器人欢迎语后 28 个），
   群底部按钮恢复；连带视图模板 view-bot-menu、allViews 里的 'bot-menu'、
   navigateToView 分支、状态徽章 case、演示 mock 的 botMenu 分支与
   bmButtonSlotEl 等 11 个函数、refreshAllGroupData 里的加载与填充调用
@@ -23,13 +23,13 @@ index.html 改动反向还原（git apply -R），再删底部菜单：
     ~/workspace/.venv-bot-test/bin/python -u tests/test_v518_remove_bot_menu_20261204.py
 
 覆盖：
-1. 前端静态：HUB_MODULES 共 29 条、有 bottom-buttons、无 bot-menu；
+1. 前端静态：HUB_MODULES 共 28 条（v5.19 起面板去掉机器人欢迎语，底部菜单仍不在）、有 bottom-buttons、无 bot-menu；
    面板 HTML 里没有 view-bot-menu 视图、没有 populateBotMenuForm /
    saveBotMenu / bm* 函数、allViews 里没有它；主 <script> 块行号
-   1717–6710，node --check 通过。
-2. node 实跑真实的 renderHubCards：默认视图 29 个卡片、底部按钮在、
+   1667–6337，node --check 通过。
+2. node 实跑真实的 renderHubCards：默认视图 28 个卡片、底部按钮在、
    底部菜单不在；搜“底部菜单”找不到卡片；收藏里有 bot-menu 旧行时
-   不崩、29 个卡片都在。
+   不崩、28 个卡片都在。
 """
 import os
 import re
@@ -62,7 +62,7 @@ def test_frontend_strings():
     m = re.search(r"const HUB_MODULES = (\[.*?\n    \]);", html, re.S)
     assert m, "HUB_MODULES not found"
     ids = re.findall(r"id: '([^']+)'", m.group(1))
-    ok &= check("HUB_MODULES 共 29 条", len(ids) == 29)
+    ok &= check("HUB_MODULES 共 28 条（v5.19 起面板去掉机器人欢迎语，底部菜单仍不在）", len(ids) == 28)
     ok &= check("HUB_MODULES 里有 bottom-buttons（已恢复）", "bottom-buttons" in ids)
     ok &= check("HUB_MODULES 里没有 bot-menu", "bot-menu" not in ids)
     ok &= check("内容互动 7 个（底部按钮在、底部菜单不在）",
@@ -83,10 +83,10 @@ def test_frontend_strings():
                 and '"fuzzy.bot-menu"' in html)
     script_opens = [i for i, ln in enumerate(lines) if "<script>" in ln]
     script_closes = [i for i, ln in enumerate(lines) if "</script>" in ln]
-    ok &= check("主 <script> 块行号：最后一个 <script> 在 1717 行",
-                script_opens and script_opens[-1] + 1 == 1717)
-    ok &= check("主 </script> 在 6710 行",
-                script_closes and script_closes[-1] + 1 == 6710)
+    ok &= check("主 <script> 块行号：最后一个 <script> 在 1667 行",
+                script_opens and script_opens[-1] + 1 == 1667)
+    ok &= check("主 </script> 在 6337 行",
+                script_closes and script_closes[-1] + 1 == 6337)
     script = "\n".join(lines[script_opens[-1] + 1:script_closes[-1]])
     with open("/tmp/test_v518_main_script.js", "w", encoding="utf-8") as f:
         f.write(script)
@@ -110,7 +110,7 @@ def _extract_fn(lines, name):
 
 
 def test_render_hub_cards_node():
-    """node 实跑真实的 renderHubCards：29 卡片 + 底部按钮在 + 旧收藏行不崩。"""
+    """node 实跑真实的 renderHubCards：28 卡片 + 底部按钮在 + 旧收藏行不崩。"""
     html = _read_html()
     lines = html.splitlines()
     ok = True
@@ -160,14 +160,14 @@ function eq(name, got, want) {
   else { console.log('FAIL ' + name + ' got=' + JSON.stringify(got) + ' want=' + JSON.stringify(want)); failed++; }
 }
 let h = renderWith('all', '', []);
-eq('默认视图 29 个卡片', count(h, 'navigateToView('), 29);
+eq('默认视图 28 个卡片', count(h, 'navigateToView('), 28);
 eq('底部按钮在面板里', count(h, "navigateToView('bottom-buttons')"), 1);
 eq('底部菜单不在面板里', h.indexOf('bot-menu') === -1, true);
 eq('面板里搜不到“底部菜单”', h.indexOf('底部菜单') === -1, true);
 h = renderWith('all', '底部菜单', []);
 eq('搜“底部菜单”无结果（空态）', count(h, 'navigateToView('), 0);
 h = renderWith('all', '', ['bot-menu', 'fortune']);
-eq('收藏里有 bot-menu 旧行也不崩，29 个卡片都在', count(h, 'navigateToView('), 29);
+eq('收藏里有 bot-menu 旧行也不崩，28 个卡片都在', count(h, 'navigateToView('), 28);
 eq('fortune 只出现一次（收藏分区里）', count(h, "navigateToView('fortune')"), 1);
 eq('旧行不进收藏分区', h.indexOf('bot-menu') === -1, true);
 process.exit(failed ? 1 : 0);

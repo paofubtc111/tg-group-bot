@@ -93,7 +93,7 @@ async def main():
         r"category: '([^']+)'\s*\}",
         hm.group(1),
     )
-    check("HUB_MODULES 共 29 个模块（v5.17 起面板去掉底部按钮）", len(entries) == 29)
+    check("HUB_MODULES 共 28 个模块（v5.19 起面板去掉机器人欢迎语）", len(entries) == 28)
     ok = True
     for mid, icon, title_key, desc_key, kw, badge, cat in entries:
         if title_key != f"mod.{mid}.title" or desc_key != f"mod.{mid}.desc":

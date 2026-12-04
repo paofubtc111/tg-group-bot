@@ -11,7 +11,7 @@
 2. DB 播种：init_db 后 panel_texts 里 hub.icon 值为 🛡️，全表共 718 行。
 3. 前端：头部盾牌 div 带 id="hub-header-icon"；applyPanelTexts 里用
    hubIconHtml() 渲染中枢图标；#hub-header-icon img 有样式（图片铺满
-   36px 圆角方块）；主 <script> 块行号 1717–6710，node --check 通过。
+   36px 圆角方块）；主 <script> 块行号 1667–6337，node --check 通过。
 4. 渲染逻辑（node 实跑从 index.html 抽出的真实 tx / escapeHtml /
    hubIconHtml）：emoji 值原样出；http/https 值渲染成 <img>；库里没
    key 回退 🛡️；值为空串也回退 🛡️；URL 里的 & 被转义。
@@ -115,10 +115,10 @@ def test_frontend_render():
                 "${moduleIconHtml(item)}" in html)
     script_opens = [i for i, ln in enumerate(lines) if "<script>" in ln]
     script_closes = [i for i, ln in enumerate(lines) if "</script>" in ln]
-    ok &= check("主 <script> 块行号：最后一个 <script> 在 1717 行",
-                script_opens and script_opens[-1] + 1 == 1717)
-    ok &= check("主 </script> 在 6710 行",
-                script_closes and script_closes[-1] + 1 == 6710)
+    ok &= check("主 <script> 块行号：最后一个 <script> 在 1667 行",
+                script_opens and script_opens[-1] + 1 == 1667)
+    ok &= check("主 </script> 在 6337 行",
+                script_closes and script_closes[-1] + 1 == 6337)
     script = "\n".join(lines[script_opens[-1] + 1:script_closes[-1]])
     with open("/tmp/test_v510_main_script.js", "w", encoding="utf-8") as f:
         f.write(script)
