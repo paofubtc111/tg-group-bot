@@ -17,7 +17,7 @@
    与 pao 定的一致：只有每日统计不受清理影响）；
 5. 面板文字：view.messages.subtitle 新文案种子与内嵌字典一致，
    key 总数 718（v5.5 新增 18 个全局配置/复制模板 key，v5.7 新增 2 个统计 key，v5.8 新增 30 个模块图标 key）；旧 "LIMIT 500" 剪枝代码已删；
-6. 面板主 <script> 块行号（1762/6971，v5.13 图片回退与预加载后移位），node --check 通过。
+6. 面板主 <script> 块行号（1745/6837，v5.13 图片回退与预加载后移位），node --check 通过。
 """
 import asyncio
 import os
@@ -302,7 +302,7 @@ def test_panel_text_and_source():
 
 
 def test_main_script_node_check():
-    """主 <script> 块行号（1762/6971，v5.13 图片回退与预加载后移位），node --check 通过。"""
+    """主 <script> 块行号（1745/6837，v5.13 图片回退与预加载后移位），node --check 通过。"""
     html_path = os.path.join(os.path.dirname(__file__), "..",
                              "app/web/templates/index.html")
     with open(html_path, encoding="utf-8") as f:
@@ -312,10 +312,10 @@ def test_main_script_node_check():
     script_closes = [i for i, ln in enumerate(lines)
                      if ln.strip() == "</script>"]
     ok = True
-    ok &= check("主 <script> 块行号：最后一个 <script> 在 1762 行",
-                script_opens and script_opens[-1] + 1 == 1762)
-    ok &= check("主 </script> 在 6971 行",
-                script_closes and script_closes[-1] + 1 == 6971)
+    ok &= check("主 <script> 块行号：最后一个 <script> 在 1745 行",
+                script_opens and script_opens[-1] + 1 == 1745)
+    ok &= check("主 </script> 在 6837 行",
+                script_closes and script_closes[-1] + 1 == 6837)
     if not ok:
         return False
     js_path = "/tmp/test_v53_main_script.js"

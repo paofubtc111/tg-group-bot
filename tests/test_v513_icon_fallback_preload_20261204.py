@@ -24,7 +24,7 @@
 1. 前端字符串：error 监听（捕获阶段 + data-fallback + fbDone +
    outerHTML 替换）；三处渲染函数都带 data-fallback；preloadPanelImages
    已定义且在 initApp 里 renderHubCards() 之后调用。
-2. 主 <script> 块行号 1762–6971，node --check 通过。
+2. 主 <script> 块行号 1745–6837，node --check 通过。
 3. node 实跑真实的 tx / escapeHtml / moduleIconHtml / hubIconHtml /
    groupAvatarHtml：URL 值带 data-fallback；emoji/无图值不变。
 4. node 实跑真实的 preloadPanelImages：只收 http(s) 链接、去重、
@@ -77,10 +77,10 @@ def test_frontend_strings():
                 > html.index("loadCurrentViewModule();"))
     script_opens = [i for i, ln in enumerate(lines) if "<script>" in ln]
     script_closes = [i for i, ln in enumerate(lines) if "</script>" in ln]
-    ok &= check("主 <script> 块行号：最后一个 <script> 在 1762 行",
-                script_opens and script_opens[-1] + 1 == 1762)
-    ok &= check("主 </script> 在 6971 行",
-                script_closes and script_closes[-1] + 1 == 6971)
+    ok &= check("主 <script> 块行号：最后一个 <script> 在 1745 行",
+                script_opens and script_opens[-1] + 1 == 1745)
+    ok &= check("主 </script> 在 6837 行",
+                script_closes and script_closes[-1] + 1 == 6837)
     script = "\n".join(lines[script_opens[-1] + 1:script_closes[-1]])
     with open("/tmp/test_v513_main_script.js", "w", encoding="utf-8") as f:
         f.write(script)

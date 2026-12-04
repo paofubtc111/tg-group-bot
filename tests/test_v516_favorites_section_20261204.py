@@ -23,7 +23,7 @@ pao 2026-12-04 18:40 对 v5.15 的三点反馈（带截图）：
 1. 前端静态：.chip 有 touch-action: pan-x；容器 overscroll-behavior: none；
    星星是独立 button（卡片外、absolute 定位、pr-16）；renderHubCards 有
    收藏分区逻辑（__favorites__ + hub.chip_favorites 表头）；主 <script> 块
-   行号 1762–6971，node --check 通过。
+   行号 1745–6837，node --check 通过。
 2. node 实跑真实的 renderHubCards + HUB_MODULES + 内嵌字典（DOM 打桩）：
    默认视图有收藏时分区在安全防护之前、收藏卡片只出现一次、下面分类里
    不重复；无收藏时无分区；“⭐️我的收藏”筛选与搜索、分类筛选时无分区；
@@ -82,10 +82,10 @@ def test_frontend_strings():
                 "filtered.filter(item => !favSet.has(item.id))" in html)
     script_opens = [i for i, ln in enumerate(lines) if "<script>" in ln]
     script_closes = [i for i, ln in enumerate(lines) if "</script>" in ln]
-    ok &= check("主 <script> 块行号：最后一个 <script> 在 1762 行",
-                script_opens and script_opens[-1] + 1 == 1762)
-    ok &= check("主 </script> 在 6971 行",
-                script_closes and script_closes[-1] + 1 == 6971)
+    ok &= check("主 <script> 块行号：最后一个 <script> 在 1745 行",
+                script_opens and script_opens[-1] + 1 == 1745)
+    ok &= check("主 </script> 在 6837 行",
+                script_closes and script_closes[-1] + 1 == 6837)
     script = "\n".join(lines[script_opens[-1] + 1:script_closes[-1]])
     with open("/tmp/test_v516_main_script.js", "w", encoding="utf-8") as f:
         f.write(script)
@@ -169,11 +169,11 @@ eq('没收藏的 moderation 仍在安全防护里出现一次', count(h, "naviga
 eq('收藏态星星是金色 ★ 独立按钮', h.indexOf('<button type="button" class="fav-star on"') !== -1, true);
 eq('未收藏星星是 ☆ 独立按钮', h.indexOf('<button type="button" class="fav-star"') !== -1, true);
 eq('星星按钮调 toggleFavorite', h.indexOf("onclick=\\"toggleFavorite('fortune')\\"") !== -1, true);
-eq('卡片包在 relative div 里', count(h, '<div class="relative">'), 30);
+eq('卡片包在 relative div 里', count(h, '<div class="relative">'), 29);
 // 无收藏：无分区
 h = renderWith('all', '', []);
 eq('无收藏时无收藏分区', h.indexOf('⭐️我的收藏') === -1, true);
-eq('无收藏时 30 个卡片都在', count(h, 'navigateToView('), 30);
+eq('无收藏时 29 个卡片都在', count(h, 'navigateToView('), 29);
 // “⭐️我的收藏”筛选：无分区（列表本身就是收藏），按分类分组
 h = renderWith('favorites', '', ['fortune', 'captcha']);
 eq('收藏筛选时无收藏分区', h.indexOf('⭐️我的收藏') === -1, true);

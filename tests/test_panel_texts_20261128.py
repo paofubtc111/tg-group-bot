@@ -93,7 +93,7 @@ async def main():
         r"category: '([^']+)'\s*\}",
         hm.group(1),
     )
-    check("HUB_MODULES 共 30 个模块", len(entries) == 30)
+    check("HUB_MODULES 共 29 个模块（v5.17 起面板去掉底部按钮）", len(entries) == 29)
     ok = True
     for mid, icon, title_key, desc_key, kw, badge, cat in entries:
         if title_key != f"mod.{mid}.title" or desc_key != f"mod.{mid}.desc":
@@ -104,7 +104,7 @@ async def main():
             ok = False
         elif DEFAULT_PANEL_TEXTS[title_key]["group_label"] != cat:
             ok = False
-    check("种子覆盖全部 30 模块 title/desc（titleKey/descKey 指向种子）", ok)
+    check("种子覆盖全部 29 模块 title/desc（titleKey/descKey 指向种子）", ok)
     check("模块名种子抽查：AI 新闻早报 / 积分管理 / 验证黑名单",
           DEFAULT_PANEL_TEXTS["mod.ai-news.title"]["text"] == "AI 新闻早报"
           and DEFAULT_PANEL_TEXTS["mod.points.title"]["text"] == "积分管理"
